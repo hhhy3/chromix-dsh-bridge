@@ -3,7 +3,11 @@ package io.github.chromix.host;
 
 import io.github.chromix.host.SearchEnginePolicy.Engine;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.jf.dexlib2.Opcode;
 import org.jf.dexlib2.immutable.ImmutableClassDef;
@@ -223,6 +227,147 @@ public final class ChromeDexSearchEnginesTest {
         assertEquals(String.class, recorder.fragmentClass);
         assertNull(recorder.args);
         assertTrue(recorder.addToBackStack);
+    }
+
+    @Test public void buildsKeywordsResetWhereSafely() {
+        assertEquals("starter_pack_id = 0 AND created_by_policy = 0",
+                SearchEnginePolicy.buildKeywordsResetWhere(Set.of("id", "starter_pack_id", "created_by_policy")));
+        assertEquals("starter_pack_id = 0",
+                SearchEnginePolicy.buildKeywordsResetWhere(Set.of("id", "starter_pack_id")));
+        assertNull(SearchEnginePolicy.buildKeywordsResetWhere(Set.of("id", "keyword")));
+        assertNull(SearchEnginePolicy.buildKeywordsResetWhere(null));
+    }
+
+    @Test public void resetsWebDataInTransactionAndSkipsInvalidSchema() {
+        List<String> deletedWhere = new ArrayList<>();
+        Map<String, String> meta = new LinkedHashMap<>();
+        meta.put(SearchEnginePolicy.META_BUILTIN_VERSION, "159");
+        meta.put(SearchEnginePolicy.META_BUILTIN_COUNTRY, "CN");
+        int[] txCount = new int[1];
+
+        var validOps = new SearchEnginePolicy.WebDataOps() {
+            @Override public boolean hasTable(String name) { return "keywords".equals(name) || "meta".equals(name); }
+            @Override public Set<String> tableColumns(String table) {
+                return Set.of("id", "keyword", "starter_pack_id", "created_by_policy");
+            }
+            @Override public int deleteKeywords(String whereClause) {
+                deletedWhere.add(whereClause);
+                return 7;
+            }
+            @Override public void setMeta(String key, String value) { meta.put(key, value); }
+            @Override public void deleteMeta(String key) { meta.remove(key); }
+            @Override public void runInTransaction(Runnable work) {
+                txCount[0]++;
+                work.run();
+            }
+        };
+
+        assertEquals(7, SearchEnginePolicy.resetWebData(validOps));
+        assertEquals(1, txCount[0]);
+        assertEquals(List.of("starter_pack_id = 0 AND created_by_policy = 0"), deletedWhere);
+        assertEquals("0", meta.get(SearchEnginePolicy.META_BUILTIN_VERSION));
+        assertFalse(meta.containsKey(SearchEnginePolicy.META_BUILTIN_COUNTRY));
+
+        int[] invalidTxCount = new int[1];
+        var missingMeta = new SearchEnginePolicy.WebDataOps() {
+            @Override public boolean hasTable(String name) { return "keywords".equals(name); }
+            @Override public Set<String> tableColumns(String table) { return Set.of("starter_pack_id"); }
+            @Override public int deleteKeywords(String whereClause) { fail("must not delete"); return 0; }
+            @Override public void setMeta(String key, String value) { fail("must not update meta"); }
+            @Override public void deleteMeta(String key) { fail("must not delete meta"); }
+            @Override public void runInTransaction(Runnable work) { invalidTxCount[0]++; work.run(); }
+        };
+        assertEquals(-1, SearchEnginePolicy.resetWebData(missingMeta));
+        assertEquals(0, invalidTxCount[0]);
+
+        var missingColumn = new SearchEnginePolicy.WebDataOps() {
+            @Override public boolean hasTable(String name) { return true; }
+            @Override public Set<String> tableColumns(String table) { return Set.of("id", "keyword"); }
+            @Override public int deleteKeywords(String whereClause) { fail("must not delete"); return 0; }
+            @Override public void setMeta(String key, String value) { fail("must not update meta"); }
+            @Override public void deleteMeta(String key) { fail("must not delete meta"); }
+            @Override public void runInTransaction(Runnable work) { invalidTxCount[0]++; work.run(); }
+        };
+        assertEquals(-1, SearchEnginePolicy.resetWebData(missingColumn));
+        assertEquals(0, invalidTxCount[0]);
+    }
+
+    @Test public void resetDefaultSearchEnginesHandlesManagedPrefRestoreAndFallback() {
+        var customDefault = new Engine("crt", "ChromixResetTest", true, false, true, null);
+        var otherCustom = new Engine("gh", "GitHub", false, false, true, null);
+        var google = new Engine("google.com", "Google", true, true, false, null);
+        var bing = new Engine("bing.com", "Bing", false, true, false, null);
+        var tabs = new Engine("@tabs", "Tabs", false, false, true, null);
+
+        boolean[] scheduled = new boolean[1];
+        var managedBackend = new SearchEnginePolicy.ResetBackend() {
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean isManaged() { return true; }
+            @Override public List<Engine> visibleEngines() { return List.of(customDefault); }
+            @Override public List<Engine> fallbackPrepopulatedEngines() { return List.of(); }
+            @Override public boolean clearDefaultPrefs() { fail("must not clear managed prefs"); return false; }
+            @Override public Engine currentDefault() { return customDefault; }
+            @Override public boolean setDefault(String keyword) { fail("must not set default"); return false; }
+            @Override public boolean removeCustom(String keyword) { fail("must not remove"); return false; }
+            @Override public Set<String> existingKeywords() { return Set.of("crt"); }
+        };
+        var managedResult = SearchEnginePolicy.resetDefaultSearchEngines(managedBackend, () -> scheduled[0] = true);
+        assertTrue(managedResult.managed());
+        assertFalse(managedResult.rebuildScheduled());
+        assertFalse(scheduled[0]);
+
+        // Case 2: All built-ins previously deleted; PrefService.clearPref restores fallback Google
+        // and removes both the formerly-default custom engine and another custom engine.
+        Set<String> remaining = new LinkedHashSet<>(Set.of("crt", "gh", "@tabs"));
+        boolean[] prefsCleared = new boolean[1];
+        var prefRestoreBackend = new SearchEnginePolicy.ResetBackend() {
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean isManaged() { return false; }
+            @Override public List<Engine> visibleEngines() {
+                return prefsCleared[0] ? List.of(google, otherCustom, tabs) : List.of(customDefault, otherCustom, tabs);
+            }
+            @Override public List<Engine> fallbackPrepopulatedEngines() { return List.of(); }
+            @Override public boolean clearDefaultPrefs() {
+                prefsCleared[0] = true;
+                remaining.add("google.com");
+                return true;
+            }
+            @Override public Engine currentDefault() { return prefsCleared[0] ? google : customDefault; }
+            @Override public boolean setDefault(String keyword) { fail("must not call setDefault when pref clear restored fallback"); return false; }
+            @Override public boolean removeCustom(String keyword) { return remaining.remove(keyword); }
+            @Override public Set<String> existingKeywords() { return Set.copyOf(remaining); }
+        };
+        var prefResult = SearchEnginePolicy.resetDefaultSearchEngines(prefRestoreBackend, () -> scheduled[0] = true);
+        assertEquals("Google", prefResult.defaultName());
+        assertEquals(2, prefResult.removed());
+        assertEquals(0, prefResult.failed());
+        assertTrue(prefResult.rebuildScheduled());
+        assertTrue(scheduled[0]);
+        assertEquals(Set.of("google.com", "@tabs"), remaining);
+
+        // Case 3: clearDefaultPrefs returns false; falls back to pickBuiltInDefault + setDefault.
+        Set<String> fallbackRemaining = new LinkedHashSet<>(Set.of("crt", "bing.com", "@tabs"));
+        List<String> setCalls = new ArrayList<>();
+        boolean[] fallbackScheduled = new boolean[1];
+        var fallbackBackend = new SearchEnginePolicy.ResetBackend() {
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean isManaged() { return false; }
+            @Override public List<Engine> visibleEngines() { return List.of(customDefault, bing, tabs); }
+            @Override public List<Engine> fallbackPrepopulatedEngines() { return List.of(); }
+            @Override public boolean clearDefaultPrefs() { return false; }
+            @Override public Engine currentDefault() { return customDefault; }
+            @Override public boolean setDefault(String keyword) { setCalls.add(keyword); return true; }
+            @Override public boolean removeCustom(String keyword) { return fallbackRemaining.remove(keyword); }
+            @Override public Set<String> existingKeywords() { return Set.copyOf(fallbackRemaining); }
+        };
+        var fallbackResult = SearchEnginePolicy.resetDefaultSearchEngines(fallbackBackend, () -> fallbackScheduled[0] = true);
+        assertEquals("Bing", fallbackResult.defaultName());
+        assertEquals(List.of("bing.com"), setCalls);
+        assertEquals(1, fallbackResult.removed());
+        assertEquals(0, fallbackResult.failed());
+        assertTrue(fallbackResult.rebuildScheduled());
+        assertTrue(fallbackScheduled[0]);
+        assertEquals(Set.of("bing.com", "@tabs"), fallbackRemaining);
     }
 
     private static ImmutableClassDef dialogMediator(String name) {

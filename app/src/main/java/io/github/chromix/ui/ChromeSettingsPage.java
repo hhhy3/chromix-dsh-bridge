@@ -21,6 +21,7 @@ final class ChromeSettingsPage {
         var activity = page.activity;
         var strings = ModuleStrings.forHost(activity);
         ScriptStore store = ui.store;
+        SearchEnginePolicy.finalizePendingResetIfNeeded();
         Object startup = prefs.category(strings.getString(R.string.startup_group));
         Object startupNewTab = prefs.toggle(startup, strings.getString(R.string.startup_new_tab),
                 strings.getString(R.string.startup_new_tab_summary),
@@ -138,6 +139,7 @@ final class ChromeSettingsPage {
         var activity = page.activity;
         var strings = ModuleStrings.forHost(activity);
         ScriptStore store = ui.store;
+        SearchEnginePolicy.finalizePendingResetIfNeeded();
         Object customEngines = prefs.toggle(prefs.screen,
                 strings.getString(R.string.custom_search_engines),
                 strings.getString(R.string.custom_search_engines_summary),
@@ -157,7 +159,7 @@ final class ChromeSettingsPage {
         Object resetEngines = prefs.row(features, strings.getString(R.string.reset_default_search_engine), "",
                 () -> {
                     if (!store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES) || !SearchEnginePolicy.isActive()) return;
-                    confirmResetDefaultSearchEngine(ui, activity);
+                    confirmResetDefaultSearchEngine(ui, activity, page.refresh);
                 });
         Object engineBar = prefs.toggle(features, strings.getString(R.string.omnibox_engine_bar),
                 "",
@@ -182,6 +184,8 @@ final class ChromeSettingsPage {
             prefs.checked(customEngines, customOn);
             prefs.enabled(manageEngines, canManage);
             prefs.enabled(resetEngines, canReset);
+            prefs.summary(resetEngines, store.pendingSearchEngineReset()
+                    ? strings.getString(R.string.reset_default_search_engine_pending_summary) : "");
             prefs.summary(manageEngines, customOn && !active
                     ? strings.getString(R.string.custom_search_engines_summary) : "");
             prefs.checked(engineBar, barOn);
@@ -191,7 +195,7 @@ final class ChromeSettingsPage {
         };
     }
 
-    private static void confirmResetDefaultSearchEngine(NativeScriptUi ui, Activity activity) {
+    private static void confirmResetDefaultSearchEngine(NativeScriptUi ui, Activity activity, Runnable refresh) {
         var strings = ModuleStrings.forHost(activity);
         Dialog dialog = ui.dialog(activity, strings.getString(R.string.reset_default_search_engine), false);
         Context ctx = dialog.getContext();
@@ -212,7 +216,7 @@ final class ChromeSettingsPage {
         confirm.setText(strings.getString(R.string.reset_default_search_engine_action));
         confirm.setOnClickListener(v -> {
             dialog.dismiss();
-            SearchEnginePolicy.resetDefaultSearchEnginesWhenLoaded(result -> {
+            SearchEnginePolicy.resetDefaultSearchEnginesWhenLoaded(ui.store, result -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 if (result.managed()) {
                     ui.toast(activity, strings.getString(R.string.search_engine_managed_hint));
@@ -222,10 +226,12 @@ final class ChromeSettingsPage {
                     ui.toast(activity, strings.getString(R.string.reset_default_search_engine_done_cleared,
                             result.defaultName(), result.removed()));
                     ChromeSearchEngineHooks.refreshActiveStatusIcons();
+                    if (refresh != null) refresh.run();
                 } else {
                     ui.toast(activity, strings.getString(R.string.reset_default_search_engine_done,
                             result.defaultName()));
                     ChromeSearchEngineHooks.refreshActiveStatusIcons();
+                    if (refresh != null) refresh.run();
                 }
             });
         });

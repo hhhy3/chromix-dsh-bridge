@@ -2,18 +2,25 @@
 package io.github.chromix.host;
 
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.os.Handler;
+import android.os.Looper;
+import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.script.SearchEngineBackup;
 import io.github.libxposed.api.XposedInterface.HookHandle;
+import java.io.File;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** Synchronizes OmniboxFeatures.sOmniboxSiteSearch and safely wraps TemplateUrlService. */
@@ -23,11 +30,18 @@ public final class SearchEnginePolicy {
     private static final String SITE_SEARCH_SETTINGS =
             "org.chromium.chrome.browser.search_engines.settings.SiteSearchSettings";
     private static final int CHOICE_MADE_LOCATION_OTHER = 0;
+    static final String PREF_DSE_GUID = "default_search_provider.guid";
+    static final String PREF_DSE_DATA = "default_search_provider_data.template_url_data";
+    static final String PREF_DSE_MIRRORED = "default_search_provider_data.mirrored_template_url_data";
+    static final String PREF_DSE_RESET_OCCURRED = "default_search_provider.reset_occurred";
+    static final String META_BUILTIN_VERSION = "Builtin Keyword Version";
+    static final String META_BUILTIN_COUNTRY = "Builtin Keyword Country";
 
     private static volatile boolean enabled;
     private static volatile boolean awaitingScan;
     private static volatile boolean active;
     private static HookHandle flagHook;
+    private static final AtomicBoolean finalizeResetOnLoad = new AtomicBoolean();
 
     public record Engine(String keyword, String shortName, boolean isDefault, boolean prepopulated,
                          boolean custom, Object templateUrl) {
@@ -41,7 +55,29 @@ public final class SearchEnginePolicy {
 
     public record RestoreSummary(int added, int skipped, int failed, boolean unavailable) {}
 
-    public record ResetResult(String defaultName, int removed, int failed, boolean managed, boolean unavailable) {}
+    public record ResetResult(String defaultName, int removed, int failed, boolean managed,
+                              boolean unavailable, boolean rebuildScheduled) {}
+
+    interface ResetBackend {
+        boolean isAvailable();
+        boolean isManaged();
+        List<Engine> visibleEngines();
+        List<Engine> fallbackPrepopulatedEngines();
+        boolean clearDefaultPrefs();
+        Engine currentDefault();
+        boolean setDefault(String keyword);
+        boolean removeCustom(String keyword);
+        Set<String> existingKeywords();
+    }
+
+    interface WebDataOps {
+        boolean hasTable(String name);
+        Set<String> tableColumns(String table);
+        int deleteKeywords(String whereClause);
+        void setMeta(String key, String value);
+        void deleteMeta(String key);
+        void runInTransaction(Runnable work);
+    }
 
     private SearchEnginePolicy() {}
 
@@ -175,9 +211,31 @@ public final class SearchEnginePolicy {
     public static boolean canResetDefault() {
         return active
                 && ChromeHostResolver.has("turl_service_native_ptr")
-                && ChromeHostResolver.has("turl_jni_set_default")
                 && ChromeHostResolver.has("turl_jni_remove")
+                && (canClearDefaultSearchPrefs() || ChromeHostResolver.has("turl_jni_set_default"))
                 && regularTemplateUrlService() != null;
+    }
+
+    static boolean canClearDefaultSearchPrefs() {
+        return ChromeHostResolver.has("user_prefs_get")
+                && ChromeHostResolver.has("pref_service_clear");
+    }
+
+    static boolean clearDefaultSearchEnginePrefs(Object profile) {
+        if (profile == null || !canClearDefaultSearchPrefs()) return false;
+        try {
+            Object prefs = ChromeHostResolver.call("user_prefs_get", null, profile);
+            if (prefs == null) return false;
+            ChromeHostResolver.call("pref_service_clear", prefs, PREF_DSE_GUID);
+            ChromeHostResolver.call("pref_service_clear", prefs, PREF_DSE_DATA);
+            ChromeHostResolver.call("pref_service_clear", prefs, PREF_DSE_MIRRORED);
+            if (ChromeHostResolver.has("pref_service_set_boolean")) {
+                ChromeHostResolver.call("pref_service_set_boolean", prefs, PREF_DSE_RESET_OCCURRED, false);
+            }
+            return true;
+        } catch (Throwable failure) {
+            return false;
+        }
     }
 
     public static boolean removeCustomEngine(Object service, String keyword) {
@@ -208,46 +266,55 @@ public final class SearchEnginePolicy {
         return firstPrepopulated;
     }
 
-    public static ResetResult resetDefaultSearchEngines(Object service) {
-        if (service == null || !isLoaded(service)
-                || !ChromeHostResolver.has("turl_service_native_ptr")
-                || !ChromeHostResolver.has("turl_jni_set_default")
-                || !ChromeHostResolver.has("turl_jni_remove")) {
-            return new ResetResult("", 0, 0, false, true);
-        }
-        if (isDefaultSearchManaged(service)) {
-            return new ResetResult("", 0, 0, true, false);
-        }
-        List<Engine> visible = loadEngines(service);
-        Engine target = pickBuiltInDefault(visible);
-        if (target == null) {
-            List<Engine> fallbackCandidates = new ArrayList<>();
-            for (Object item : loadAllFallback(service)) {
-                if (item == null || !isPrepopulated(item)) continue;
-                String kw = keyword(item);
-                if (kw == null || kw.isEmpty() || kw.startsWith("@")) continue;
-                fallbackCandidates.add(new Engine(kw, shortName(item), false, true, false, item));
-            }
-            target = pickBuiltInDefault(fallbackCandidates);
-        }
-        if (target == null) {
-            return new ResetResult("", 0, 0, false, true);
-        }
-        if (!setDefaultSearchEngine(service, target.keyword())) {
-            return new ResetResult("", 0, 1, false, false);
-        }
-        List<String> toRemove = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
-        for (Engine engine : visible) {
+    private static boolean isValidPrepopulated(Engine engine) {
+        if (engine == null || !engine.prepopulated()) return false;
+        String kw = engine.keyword() == null ? "" : engine.keyword().trim();
+        return !kw.isEmpty() && !kw.startsWith("@");
+    }
+
+    private static void collectCustomKeywords(List<Engine> engines, String keepKeyword,
+            Set<String> seen, List<String> out) {
+        if (engines == null) return;
+        for (Engine engine : engines) {
             if (engine == null || engine.prepopulated()) continue;
             String kw = engine.keyword() == null ? "" : engine.keyword().trim();
-            if (kw.isEmpty() || kw.startsWith("@") || kw.equals(target.keyword()) || !seen.add(kw)) continue;
-            toRemove.add(kw);
+            if (kw.isEmpty() || kw.startsWith("@") || kw.equals(keepKeyword) || !seen.add(kw)) continue;
+            out.add(kw);
         }
+    }
+
+    static ResetResult resetDefaultSearchEngines(ResetBackend backend, Runnable scheduleColdReset) {
+        if (backend == null || !backend.isAvailable()) {
+            return new ResetResult("", 0, 0, false, true, false);
+        }
+        if (backend.isManaged()) {
+            return new ResetResult("", 0, 0, true, false, false);
+        }
+        List<Engine> beforeVisible = backend.visibleEngines();
+        boolean clearedPrefs = backend.clearDefaultPrefs();
+        Engine restored = clearedPrefs ? backend.currentDefault() : null;
+        if (!isValidPrepopulated(restored)) {
+            Engine target = pickBuiltInDefault(beforeVisible);
+            if (target == null) {
+                target = pickBuiltInDefault(backend.fallbackPrepopulatedEngines());
+            }
+            if (target == null) {
+                return new ResetResult("", 0, 0, false, true, false);
+            }
+            if (!backend.setDefault(target.keyword())) {
+                return new ResetResult("", 0, 1, false, false, false);
+            }
+            restored = target;
+        }
+        String keepKeyword = restored.keyword() == null ? "" : restored.keyword().trim();
+        List<String> toRemove = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        collectCustomKeywords(beforeVisible, keepKeyword, seen, toRemove);
+        collectCustomKeywords(backend.visibleEngines(), keepKeyword, seen, toRemove);
         int failed = 0;
         List<String> attempted = new ArrayList<>();
         for (String kw : toRemove) {
-            if (removeCustomEngine(service, kw)) {
+            if (backend.removeCustom(kw)) {
                 attempted.add(kw);
             } else {
                 failed++;
@@ -255,27 +322,233 @@ public final class SearchEnginePolicy {
         }
         int removed = 0;
         if (!attempted.isEmpty()) {
-            Set<String> after = existingKeywords(service);
+            Set<String> after = backend.existingKeywords();
             for (String kw : attempted) {
                 if (!after.contains(kw)) removed++;
                 else failed++;
             }
         }
-        return new ResetResult(target.displayName(), removed, failed, false, false);
+        boolean scheduled = false;
+        if (scheduleColdReset != null) {
+            try {
+                scheduleColdReset.run();
+                scheduled = true;
+            } catch (Throwable failure) {
+                scheduled = false;
+            }
+        }
+        return new ResetResult(restored.displayName(), removed, failed, false, false, scheduled);
     }
 
-    public static void resetDefaultSearchEnginesWhenLoaded(Consumer<ResetResult> onDone) {
+    private static ResetBackend hostResetBackend(Object profile, Object service) {
+        return new ResetBackend() {
+            @Override public boolean isAvailable() {
+                return service != null && isLoaded(service)
+                        && ChromeHostResolver.has("turl_service_native_ptr")
+                        && ChromeHostResolver.has("turl_jni_remove")
+                        && ((profile != null && canClearDefaultSearchPrefs())
+                        || ChromeHostResolver.has("turl_jni_set_default"));
+            }
+
+            @Override public boolean isManaged() {
+                return isDefaultSearchManaged(service);
+            }
+
+            @Override public List<Engine> visibleEngines() {
+                return loadEngines(service);
+            }
+
+            @Override public List<Engine> fallbackPrepopulatedEngines() {
+                List<Engine> fallbackCandidates = new ArrayList<>();
+                for (Object item : loadAllFallback(service)) {
+                    if (item == null || !isPrepopulated(item)) continue;
+                    String kw = keyword(item);
+                    if (kw == null || kw.isEmpty() || kw.startsWith("@")) continue;
+                    fallbackCandidates.add(new Engine(kw, shortName(item), false, true, false, item));
+                }
+                return fallbackCandidates;
+            }
+
+            @Override public boolean clearDefaultPrefs() {
+                return clearDefaultSearchEnginePrefs(profile);
+            }
+
+            @Override public Engine currentDefault() {
+                Object defaultUrl = defaultTemplateUrl(service);
+                if (defaultUrl == null) return null;
+                String kw = keyword(defaultUrl);
+                boolean prep = isPrepopulated(defaultUrl);
+                return new Engine(kw, shortName(defaultUrl), true, prep, !prep, defaultUrl);
+            }
+
+            @Override public boolean setDefault(String keyword) {
+                return setDefaultSearchEngine(service, keyword);
+            }
+
+            @Override public boolean removeCustom(String keyword) {
+                return removeCustomEngine(service, keyword);
+            }
+
+            @Override public Set<String> existingKeywords() {
+                return SearchEnginePolicy.existingKeywords(service);
+            }
+        };
+    }
+
+    public static ResetResult resetDefaultSearchEngines(Object service) {
+        return resetDefaultSearchEngines(regularProfile(), service, null);
+    }
+
+    public static ResetResult resetDefaultSearchEngines(Object profile, Object service, ScriptStore store) {
+        Runnable scheduleColdReset = store == null ? null : () -> store.setPendingSearchEngineReset(true);
+        return resetDefaultSearchEngines(hostResetBackend(profile, service), scheduleColdReset);
+    }
+
+    public static void resetDefaultSearchEnginesWhenLoaded(ScriptStore store, Consumer<ResetResult> onDone) {
         if (onDone == null) return;
         if (!canResetDefault()) {
-            onDone.accept(new ResetResult("", 0, 0, false, true));
+            onDone.accept(new ResetResult("", 0, 0, false, true, false));
             return;
         }
-        Object service = regularTemplateUrlService();
+        Object profile = regularProfile();
+        Object service = templateUrlService(profile);
         if (service == null) {
-            onDone.accept(new ResetResult("", 0, 0, false, true));
+            onDone.accept(new ResetResult("", 0, 0, false, true, false));
             return;
         }
-        runWhenLoaded(service, () -> onDone.accept(resetDefaultSearchEngines(service)));
+        runWhenLoaded(service, () -> onDone.accept(resetDefaultSearchEngines(profile, service, store)));
+    }
+
+    static String buildKeywordsResetWhere(Set<String> columns) {
+        if (columns == null || !columns.contains("starter_pack_id")) return null;
+        if (columns.contains("created_by_policy")) {
+            return "starter_pack_id = 0 AND created_by_policy = 0";
+        }
+        return "starter_pack_id = 0";
+    }
+
+    static int resetWebData(WebDataOps ops) {
+        if (ops == null || !ops.hasTable("keywords") || !ops.hasTable("meta")) return -1;
+        String where = buildKeywordsResetWhere(ops.tableColumns("keywords"));
+        if (where == null) return -1;
+        int[] deleted = new int[1];
+        ops.runInTransaction(() -> {
+            deleted[0] = ops.deleteKeywords(where);
+            ops.setMeta(META_BUILTIN_VERSION, "0");
+            ops.deleteMeta(META_BUILTIN_COUNTRY);
+        });
+        return deleted[0];
+    }
+
+    static File webDataFile(Context context) {
+        return new File(new File(context.getDir("chrome", Context.MODE_PRIVATE), "Default"), "Web Data");
+    }
+
+    private static WebDataOps sqliteWebDataOps(SQLiteDatabase db) {
+        return new WebDataOps() {
+            @Override public boolean hasTable(String name) {
+                try (Cursor c = db.rawQuery(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                        new String[]{name})) {
+                    return c.moveToFirst();
+                }
+            }
+
+            @Override public Set<String> tableColumns(String table) {
+                Set<String> columns = new LinkedHashSet<>();
+                if (!"keywords".equals(table)) return columns;
+                try (Cursor c = db.rawQuery("PRAGMA table_info(keywords)", null)) {
+                    while (c.moveToNext()) {
+                        String name = c.getString(1);
+                        if (name != null && !name.isEmpty()) columns.add(name);
+                    }
+                }
+                return columns;
+            }
+
+            @Override public int deleteKeywords(String whereClause) {
+                return db.delete("keywords", whereClause, null);
+            }
+
+            @Override public void setMeta(String key, String value) {
+                ContentValues values = new ContentValues();
+                values.put("key", key);
+                values.put("value", value);
+                db.insertWithOnConflict("meta", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+            }
+
+            @Override public void deleteMeta(String key) {
+                db.delete("meta", "key = ?", new String[]{key});
+            }
+
+            @Override public void runInTransaction(Runnable work) {
+                db.beginTransaction();
+                try {
+                    work.run();
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+            }
+        };
+    }
+
+    /** Must run strictly before native Chrome opens Default/Web Data (Application.attach beforeCall). */
+    public static boolean applyPendingWebDataReset(Context context, ScriptStore store) {
+        try {
+            if (context == null || store == null || !ChromixPolicy.PACKAGE.equals(context.getPackageName())) {
+                return false;
+            }
+            if (!store.consumePendingSearchEngineReset()) return false;
+            finalizeResetOnLoad.set(true);
+            File dbFile = webDataFile(context);
+            if (!dbFile.isFile()) {
+                HookInstaller.log("SEARCH_ENGINE_WEBDATA_RESET status=missing_file");
+                return true;
+            }
+            int deleted;
+            SQLiteDatabase db = SQLiteDatabase.openDatabase(dbFile.getPath(), null,
+                    SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+            try {
+                deleted = resetWebData(sqliteWebDataOps(db));
+            } finally {
+                db.close();
+            }
+            HookInstaller.log("SEARCH_ENGINE_WEBDATA_RESET status="
+                    + (deleted >= 0 ? "ok" : "skipped") + " deleted=" + Math.max(0, deleted));
+            return deleted >= 0;
+        } catch (Throwable failure) {
+            HookInstaller.log("SEARCH_ENGINE_WEBDATA_RESET_FAILED type=" + failure.getClass().getName());
+            return false;
+        }
+    }
+
+    public static void finalizePendingResetIfNeeded() {
+        if (!finalizeResetOnLoad.get()) return;
+        Looper mainLooper = Looper.getMainLooper();
+        if (mainLooper != null && Looper.myLooper() != mainLooper) {
+            new Handler(mainLooper).post(SearchEnginePolicy::finalizePendingResetIfNeeded);
+            return;
+        }
+        if (!ChromeHostResolver.ready()) return;
+        Object profile = regularProfile();
+        Object service = templateUrlService(profile);
+        if (profile == null || service == null) return;
+        if (!finalizeResetOnLoad.compareAndSet(true, false)) return;
+        runWhenLoaded(service, () -> {
+            if (isDefaultSearchManaged(service)) return;
+            List<Engine> beforeVisible = loadEngines(service);
+            clearDefaultSearchEnginePrefs(profile);
+            Object defaultUrl = defaultTemplateUrl(service);
+            String keepKeyword = defaultUrl == null ? "" : keyword(defaultUrl).trim();
+            List<String> toRemove = new ArrayList<>();
+            Set<String> seen = new LinkedHashSet<>();
+            collectCustomKeywords(beforeVisible, keepKeyword, seen, toRemove);
+            collectCustomKeywords(loadEngines(service), keepKeyword, seen, toRemove);
+            for (String kw : toRemove) {
+                removeCustomEngine(service, kw);
+            }
+        });
     }
 
     public static boolean canBackupRestore() {

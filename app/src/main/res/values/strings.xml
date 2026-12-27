@@ -816,10 +816,11 @@
     <string name="switch_search_engine">Switch search engine</string>
     <string name="omnibox_search_hint">Search %1$s or type URL</string>
     <string name="reset_default_search_engine">Reset default search engine</string>
-    <string name="reset_default_search_engine_confirm">Restore the built-in default search engine and remove all manually added custom search engines.</string>
+    <string name="reset_default_search_engine_confirm">Restore Chrome\'s default search engine, remove all custom search engines, and rebuild the built-in search engine list on next Chrome restart.</string>
     <string name="reset_default_search_engine_action">Reset</string>
-    <string name="reset_default_search_engine_done">Default search engine restored (%1$s)</string>
-    <string name="reset_default_search_engine_done_cleared">Restored %1$s and removed %2$d custom engines</string>
+    <string name="reset_default_search_engine_done">Restored %1$s. Restart Chrome to rebuild the built-in list</string>
+    <string name="reset_default_search_engine_done_cleared">Restored %1$s and removed %2$d custom engines. Restart Chrome to rebuild the built-in list</string>
+    <string name="reset_default_search_engine_pending_summary">Restart Chrome to rebuild built-in list</string>
     <string name="reset_default_search_engine_failed">Could not reset default search engine</string>
     <string name="search_engine_name">Name</string>
     <string name="search_engine_name_hint">e.g. DuckDuckGo</string>

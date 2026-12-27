@@ -265,6 +265,18 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         else policy(flag.policyKey, enabled);
     }
 
+    public synchronized boolean pendingSearchEngineReset() {
+        return settings.pendingSearchEngineReset();
+    }
+
+    public synchronized void setPendingSearchEngineReset(boolean pending) {
+        settings.setPendingSearchEngineReset(pending);
+    }
+
+    public synchronized boolean consumePendingSearchEngineReset() {
+        return settings.consumePendingSearchEngineReset();
+    }
+
     public enum RestoreMode { REPLACE, MERGE }
 
     public record DataOverview(int scriptCount, long scriptBytes, int subscriptionCount,

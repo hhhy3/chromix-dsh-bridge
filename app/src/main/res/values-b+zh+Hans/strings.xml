@@ -815,10 +815,11 @@
     <string name="switch_search_engine">切换搜索引擎</string>
     <string name="omnibox_search_hint">在 %1$s 中搜索或输入网址</string>
     <string name="reset_default_search_engine">重置默认搜索引擎</string>
-    <string name="reset_default_search_engine_confirm">将默认搜索引擎恢复为内置默认，并清除所有手动添加的自定义搜索引擎。</string>
+    <string name="reset_default_search_engine_confirm">将恢复 Chrome 默认搜索引擎，清除所有自定义搜索引擎，并在下次重启 Chrome 后重建默认内置搜索引擎列表。</string>
     <string name="reset_default_search_engine_action">重置</string>
-    <string name="reset_default_search_engine_done">已恢复默认搜索引擎（%1$s）</string>
-    <string name="reset_default_search_engine_done_cleared">已恢复默认搜索引擎（%1$s），已清除 %2$d 个自定义引擎</string>
+    <string name="reset_default_search_engine_done">已恢复默认搜索引擎（%1$s），重启 Chrome 后重建内置列表</string>
+    <string name="reset_default_search_engine_done_cleared">已恢复 %1$s 并清除 %2$d 个自定义引擎，重启 Chrome 后重建内置列表</string>
+    <string name="reset_default_search_engine_pending_summary">待重启 Chrome 以重建内置列表</string>
     <string name="reset_default_search_engine_failed">重置默认搜索引擎失败</string>
     <string name="search_engine_name">名称</string>
     <string name="search_engine_name_hint">例如 DuckDuckGo</string>

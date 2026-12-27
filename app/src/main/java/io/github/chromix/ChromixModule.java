@@ -91,6 +91,7 @@ public final class ChromixModule extends XposedModule {
                         Context context = (Context) hook.args[0];
                         if (!ChromixPolicy.isBrowser(context.getPackageName())) return;
                         store = new ScriptStore(context);
+                        SearchEnginePolicy.applyPendingWebDataReset(context, store);
                         ChromeCommandLineFeatures.prepare(context, store);
                     }
 
@@ -257,6 +258,7 @@ public final class ChromixModule extends XposedModule {
                         if (contents != null) {
                             startupReload.pageChanged(contents, hook.args[0]);
                             ChromeNetworkPolicy.syncIfPending(store);
+                            SearchEnginePolicy.finalizePendingResetIfNeeded();
                             ScriptEngine engine = engine(contents);
                             if (engine != null) engine.primaryPage(contents, hook.args[0]);
                         }
@@ -318,7 +320,10 @@ public final class ChromixModule extends XposedModule {
             resolvedStep("STARTUP_READY", startupReload::onHostReady);
             resolvedStep("PLUS_HOMEPAGE", () -> PlusHomepage.sync(store));
             resolvedStep("NTP_GRID", () -> NtpGrid.install(loader));
-            resolvedStep("SEARCH_ENGINES", () -> SearchEnginePolicy.install(store, loader));
+            resolvedStep("SEARCH_ENGINES", () -> {
+                SearchEnginePolicy.install(store, loader);
+                SearchEnginePolicy.finalizePendingResetIfNeeded();
+            });
             resolvedStep("NTP_SHORTCUTS", () -> NtpShortcutsPolicy.sync(store));
             resolvedStep("NETWORK_POLICY", () -> ChromeNetworkPolicy.installAndSync(loader, store, moduleLog));
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
