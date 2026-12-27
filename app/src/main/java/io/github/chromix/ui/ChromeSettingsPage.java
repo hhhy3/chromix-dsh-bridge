@@ -1,10 +1,16 @@
 package io.github.chromix.ui;
 
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.R;
 import io.github.chromix.host.ChromeNetworkPolicy;
 import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.host.PlusHomepage;
+import io.github.chromix.host.SearchEnginePolicy;
 import io.github.chromix.script.ScriptStore;
 
 final class ChromeSettingsPage {
@@ -66,6 +72,15 @@ final class ChromeSettingsPage {
         } else {
             prefs.row(omnibox, strings.getString(R.string.hide_history), strings.getString(R.string.unavailable), null);
         }
+        Object customEngines = prefs.linkToggle(omnibox,
+                strings.getString(R.string.custom_search_engines),
+                "",
+                () -> ui.pages.open(activity, "search_engine_settings"),
+                () -> store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES),
+                value -> {
+                    store.setChrome(ChromeFlag.CUSTOM_SEARCH_ENGINES, value);
+                    page.refresh.run();
+                });
         Object downloads = prefs.category(strings.getString(R.string.downloads));
         ExternalDownloaderController.Choice choice = downloaders.new Choice(page, prefs, downloads);
         Object network = prefs.category(strings.getString(R.string.network));
@@ -97,6 +112,10 @@ final class ChromeSettingsPage {
             prefs.choiceVisible(keepStartupTabs, startupEnabled);
             prefs.checked(pageInfoEntry, store.chrome(ChromeFlag.PAGE_INFO_ENTRY));
             prefs.checked(appMenuEntry, store.chrome(ChromeFlag.APP_MENU_ENTRY));
+            boolean customOn = store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES);
+            prefs.checked(customEngines, customOn);
+            prefs.summary(customEngines, customSearchEnginesSummary(strings::getString,
+                    customOn, SearchEnginePolicy.isActive(), store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR)));
             choice.refresh();
             boolean webRtcBlocked = store.webRtcBlocked();
             prefs.checked(webRtc, webRtcBlocked);
@@ -105,6 +124,115 @@ final class ChromeSettingsPage {
             prefs.checked(quic, quicDisabled);
             prefs.summary(quic, strings.getString(ChromeNetworkPolicy.summaryResource(false, quicDisabled)));
         };
+    }
+
+    static String customSearchEnginesSummary(java.util.function.IntFunction<String> labeler,
+            boolean enabled, boolean active, boolean barEnabled) {
+        if (!enabled) return labeler.apply(R.string.off);
+        if (!active) return labeler.apply(R.string.custom_search_engines_summary);
+        return labeler.apply(barEnabled ? R.string.omnibox_engine_bar : R.string.enabled);
+    }
+
+    static void buildSearchEngineSettings(NativeScriptUi ui, ChromeSettingsPages.Page page,
+            NativePreferences prefs) {
+        var activity = page.activity;
+        var strings = ModuleStrings.forHost(activity);
+        ScriptStore store = ui.store;
+        Object customEngines = prefs.toggle(prefs.screen,
+                strings.getString(R.string.custom_search_engines),
+                strings.getString(R.string.custom_search_engines_summary),
+                () -> store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES),
+                value -> {
+                    store.setChrome(ChromeFlag.CUSTOM_SEARCH_ENGINES, value);
+                    page.refresh.run();
+                });
+        Object features = prefs.category(strings.getString(R.string.features));
+        Object manageEngines = prefs.row(features, strings.getString(R.string.manage_search_engines), "",
+                () -> {
+                    if (!store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES) || !SearchEnginePolicy.isActive()) return;
+                    if (!SearchEnginePolicy.openSettings(activity)) {
+                        ui.toast(activity, strings.getString(R.string.unavailable));
+                    }
+                });
+        Object resetEngines = prefs.row(features, strings.getString(R.string.reset_default_search_engine), "",
+                () -> {
+                    if (!store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES) || !SearchEnginePolicy.isActive()) return;
+                    confirmResetDefaultSearchEngine(ui, activity);
+                });
+        Object engineBar = prefs.toggle(features, strings.getString(R.string.omnibox_engine_bar),
+                "",
+                () -> store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR),
+                value -> {
+                    store.setChrome(ChromeFlag.OMNIBOX_ENGINE_BAR, value);
+                    if (value && SearchEnginePolicy.isActive() && !ChromeSearchEngineHooks.isInstalled()) {
+                        ChromeSearchEngineHooks.install(ui);
+                    }
+                    page.refresh.run();
+                });
+        Object engineDirect = prefs.toggle(features, strings.getString(R.string.omnibox_engine_direct_search),
+                "",
+                () -> store.chrome(ChromeFlag.OMNIBOX_ENGINE_DIRECT_SEARCH),
+                value -> store.setChrome(ChromeFlag.OMNIBOX_ENGINE_DIRECT_SEARCH, value));
+        page.refresh = () -> {
+            boolean customOn = store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES);
+            boolean active = SearchEnginePolicy.isActive();
+            boolean barOn = store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR);
+            boolean canManage = customOn && active && SearchEnginePolicy.canOpenSettings();
+            boolean canReset = customOn && active && SearchEnginePolicy.canResetDefault();
+            prefs.checked(customEngines, customOn);
+            prefs.enabled(manageEngines, canManage);
+            prefs.enabled(resetEngines, canReset);
+            prefs.summary(manageEngines, customOn && !active
+                    ? strings.getString(R.string.custom_search_engines_summary) : "");
+            prefs.checked(engineBar, barOn);
+            prefs.enabled(engineBar, customOn);
+            prefs.checked(engineDirect, store.chrome(ChromeFlag.OMNIBOX_ENGINE_DIRECT_SEARCH));
+            prefs.enabled(engineDirect, customOn && barOn);
+        };
+    }
+
+    private static void confirmResetDefaultSearchEngine(NativeScriptUi ui, Activity activity) {
+        var strings = ModuleStrings.forHost(activity);
+        Dialog dialog = ui.dialog(activity, strings.getString(R.string.reset_default_search_engine), false);
+        Context ctx = dialog.getContext();
+        LinearLayout box = NativeUi.dialogContainer(ctx);
+        box.addView(NativeUi.dialogTitle(ctx, strings.getString(R.string.reset_default_search_engine), false),
+                new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
+        bodyLp.topMargin = NativeUi.dp(ctx, 12);
+        box.addView(NativeUi.dialogBody(ctx, strings.getString(R.string.reset_default_search_engine_confirm), false),
+                bodyLp);
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1, -2);
+        actionsLp.topMargin = NativeUi.dp(ctx, 20);
+        Button cancel = ui.material.tonalButton(ctx);
+        cancel.setText(strings.getString(R.string.cancel));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        Button confirm = ui.material.dangerButton(ctx);
+        confirm.setText(strings.getString(R.string.reset_default_search_engine_action));
+        confirm.setOnClickListener(v -> {
+            dialog.dismiss();
+            SearchEnginePolicy.resetDefaultSearchEnginesWhenLoaded(result -> {
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (result.managed()) {
+                    ui.toast(activity, strings.getString(R.string.search_engine_managed_hint));
+                } else if (result.unavailable() || result.defaultName().isEmpty()) {
+                    ui.toast(activity, strings.getString(R.string.reset_default_search_engine_failed));
+                } else if (result.removed() > 0) {
+                    ui.toast(activity, strings.getString(R.string.reset_default_search_engine_done_cleared,
+                            result.defaultName(), result.removed()));
+                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
+                } else {
+                    ui.toast(activity, strings.getString(R.string.reset_default_search_engine_done,
+                            result.defaultName()));
+                    ChromeSearchEngineHooks.refreshActiveStatusIcons();
+                }
+            });
+        });
+        actions.addView(cancel);
+        actions.addView(confirm);
+        box.addView(actions, actionsLp);
+        NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT);
     }
 
 }

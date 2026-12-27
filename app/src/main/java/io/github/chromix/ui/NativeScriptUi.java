@@ -335,7 +335,7 @@ public final class NativeScriptUi {
                 case "editor" -> managerPage.buildFallbackEditor(page);
                 case "detail" -> new ScriptDetailsPage(this, page).root;
                 case "adblock" -> AdBlockSettingsPage.overview(this, page);
-                case "module", "script_settings", "incognito_settings", "chrome_settings", "downloader_settings" -> nativeSettings(page);
+                case "module", "script_settings", "incognito_settings", "chrome_settings", "downloader_settings", "search_engine_settings" -> nativeSettings(page);
                 case "backups" -> {
                     updateObservers.add(new WeakReference<>(page));
                     yield new BackupPage(page, material, store, this::runFile,
@@ -551,6 +551,7 @@ public final class NativeScriptUi {
                 };
             }
             case "chrome_settings", "downloader_settings" -> ChromeSettingsPage.build(this, page, prefs, downloaders);
+            case "search_engine_settings" -> ChromeSettingsPage.buildSearchEngineSettings(this, page, prefs);
             case "script_settings" -> {
                 Object permissions = prefs.category(strings.getString(R.string.script_permissions));
                 Object httpOnly = prefs.toggle(permissions, strings.getString(R.string.allow_httponly),

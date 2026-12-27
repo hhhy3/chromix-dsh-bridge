@@ -101,6 +101,11 @@ public final class HookStatus {
         define("omnibox_publish", HookStatus.Group.OMNIBOX, "下拉列表更新", io.github.chromix.R.string.hook_omnibox_publish);
         define("omnibox_build", HookStatus.Group.OMNIBOX, "候选列表构建", io.github.chromix.R.string.hook_omnibox_build);
         define("omnibox_show", HookStatus.Group.OMNIBOX, "历史候选内联补全与回车", io.github.chromix.R.string.hook_omnibox_show);
+        define("omnibox_site_search_native", HookStatus.Group.OMNIBOX, "自定义搜索引擎原生特性", io.github.chromix.R.string.hook_omnibox_site_search_native);
+        define("omnibox_site_search_flag", HookStatus.Group.OMNIBOX, "自定义搜索引擎开关同步", io.github.chromix.R.string.hook_omnibox_site_search_flag);
+        define("omnibox_engine_bar", HookStatus.Group.OMNIBOX, "搜索框搜索引擎快切栏", io.github.chromix.R.string.hook_omnibox_engine_bar);
+        define("omnibox_engine_enter", HookStatus.Group.OMNIBOX, "快切栏极速回车兜底", io.github.chromix.R.string.hook_omnibox_engine_enter);
+        define("omnibox_site_search_add", HookStatus.Group.OMNIBOX, "原生搜索引擎添加入口", io.github.chromix.R.string.hook_omnibox_site_search_add);
         define("settings_title_view", HookStatus.Group.SETTINGS, "自定义页面标题", io.github.chromix.R.string.hook_settings_title_view);
         define("settings_view", HookStatus.Group.SETTINGS, "自定义页面创建", io.github.chromix.R.string.hook_settings_view);
         define("settings_view_created", HookStatus.Group.SETTINGS, "自定义页面就绪", io.github.chromix.R.string.hook_settings_view_created); define("settings_save", HookStatus.Group.SETTINGS, "页面状态保存", io.github.chromix.R.string.hook_settings_save);
@@ -129,10 +134,10 @@ public final class HookStatus {
         // A one-shot startup hook may have already retired during registration.
         if (value.phase == Phase.INSTALLING) value.phase = Phase.ACTIVE;
     }
-    static synchronized void failed(String id, Throwable failure) {
+    public static synchronized void failed(String id, Throwable failure) {
         Mutable value = get(id); value.phase = Phase.FAILED; record(value, failure);
     }
-    static synchronized void error(String id, Throwable failure) {
+    public static synchronized void error(String id, Throwable failure) {
         Mutable value = get(id); value.callbackError = record(value, failure);
     }
     static synchronized void error(Target point, Throwable failure) {
@@ -190,7 +195,7 @@ public final class HookStatus {
         }
     }
     public static synchronized void removed(String id) { get(id).phase = Phase.REMOVED; }
-    static synchronized void disabled(String id) { get(id).phase = Phase.OFF; }
+    public static synchronized void disabled(String id) { get(id).phase = Phase.OFF; }
     static synchronized void restartRequired(String id) { get(id).phase = Phase.RESTART; }
     public static synchronized void rolledBack(String id, Throwable failure) {
         Mutable value = get(id);

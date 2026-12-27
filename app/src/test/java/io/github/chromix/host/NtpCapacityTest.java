@@ -41,8 +41,11 @@ public final class NtpCapacityTest {
         b.put("kNtpShortcutsRedesign".getBytes(StandardCharsets.US_ASCII));
         b.position(4608);
         b.put("max_shortcuts_in_expanded_state".getBytes(StandardCharsets.US_ASCII));
+        b.position(4864);
+        b.put("kOmniboxSiteSearch".getBytes(StandardCharsets.US_ASCII));
         b.putLong(12288, 4097);
         b.putLong(9216, 32768).putLong(9224, 4608).putLong(9232, 20);
+        b.putLong(9280, 4865);
         return b;
     }
 
@@ -65,6 +68,10 @@ public final class NtpCapacityTest {
         File original = apk(image());
         String build = NtpCapacity.scan(original);
         assertEquals(BUILD, build);
+        var all = NtpCapacity.scanAll(original);
+        assertEquals(BUILD, all.capacityBuild());
+        assertEquals(BUILD, all.siteSearchBuild());
+        assertEquals("", NtpCapacity.scanAll(apk(image().putLong(9288, 4865))).siteSearchBuild());
         assertTrue(NtpCapacity.current(original, build));
         assertFalse(NtpCapacity.current(original, null));
         assertFalse(NtpCapacity.current(original, ""));

@@ -104,7 +104,13 @@ record ChromeCompatibility(Status status, List<HookStatus.Entry> hooks, List<AdB
     static boolean enabled(String id, HookStatus.Group group, boolean scripts, boolean filter,
                            Predicate<ChromeFlag> on) {
         return switch (group) {
-            case OMNIBOX -> on.test(ChromeFlag.HIDE_SEARCH_HISTORY);
+            case OMNIBOX -> switch (id) {
+                case "omnibox_site_search_native", "omnibox_site_search_flag", "omnibox_site_search_add" ->
+                        on.test(ChromeFlag.CUSTOM_SEARCH_ENGINES);
+                case "omnibox_engine_bar", "omnibox_engine_enter" ->
+                        on.test(ChromeFlag.CUSTOM_SEARCH_ENGINES) && on.test(ChromeFlag.OMNIBOX_ENGINE_BAR);
+                default -> on.test(ChromeFlag.HIDE_SEARCH_HISTORY);
+            };
             case MENU -> on.test(ChromeFlag.APP_MENU_ENTRY);
             case PAGE_INFO -> on.test(ChromeFlag.PAGE_INFO_ENTRY);
             case DOWNLOAD_HOME -> on.test(ChromeFlag.DOWNLOADER_ENABLED);

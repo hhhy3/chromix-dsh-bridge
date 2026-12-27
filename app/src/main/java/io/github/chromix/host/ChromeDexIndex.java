@@ -21,7 +21,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 42;
+    public static final int SCHEMA = 50;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -68,7 +68,52 @@ public final class ChromeDexIndex {
             "omnibox_type", "omnibox_matches", "omnibox_result",
             "omnibox_manager", "omnibox_source", "omnibox_default_allowed", "omnibox_last_text",
             "omnibox_position", "omnibox_divider", "omnibox_separator", "omnibox_group_index", "omnibox_group_size",
-            "omnibox_header"};
+            "omnibox_header",
+            "site_search_flag_field", "site_search_flag_enabled",
+            "turl_factory_get", "turl_service_native_ptr", "turl_service_run_loaded",
+            "turl_service_is_loaded", "turl_service_default", "turl_service_full_name",
+            "turl_service_observer_remove", "turl_service_observer_add",
+            "turl_keyword", "turl_short_name", "turl_prepopulated", "turl_builtin_icon",
+            "turl_native_ptr", "site_search_dialog_init", "site_search_dialog_build", "site_search_dialog_service",
+            "site_search_settings_create", "site_search_settings_site_section", "site_search_section_mediator",
+            "site_search_add_runnable", "site_search_dialog_title_key", "site_search_dialog_add_save",
+            "preference_icon", "preference_click_listener", "preference_bind", "view_holder_item_view",
+            "site_search_cat_ptr_field", "site_search_cat_close", "site_search_jni_ptr_get",
+            "omnibox_coord_enter", "omnibox_coord_mediator",
+            "omnibox_med_input", "omnibox_med_controller", "omnibox_med_context",
+            "omnibox_med_provider", "omnibox_med_text_provider", "omnibox_med_begin",
+            "omnibox_med_set_site", "omnibox_med_strip_keyword", "omnibox_text_get",
+            "omnibox_provider_profile", "omnibox_provider_contents",
+            "omnibox_input_get_site", "omnibox_input_set_site",
+            "omnibox_input_user_text", "omnibox_input_page_class",
+            "omnibox_input_current_url", "omnibox_input_session_mode",
+            "omnibox_input_zero_suggest", "omnibox_session_mode_fn",
+            "omnibox_site_ctor", "omnibox_site_keyword", "omnibox_site_full_name",
+            "omnibox_site_entered_space", "omnibox_site_starter_id", "omnibox_site_preview",
+            "omnibox_controller_start", "omnibox_controller_native_ptr",
+            "omnibox_controller_sync_jni", "omnibox_match_keyword", "omnibox_match_url",
+            "omnibox_dse_service_get", "omnibox_dse_icon",
+            "profile_is_otr",
+            "status_fusebox_enabled",
+            "status_med_update", "status_med_search_icon", "status_med_set_click",
+            "status_med_visibility", "status_med_model", "status_med_context",
+            "status_med_url_focus", "status_med_default_icon", "status_med_site_icon",
+            "status_med_fusebox_click", "status_view_icon_image",
+            "status_med_session", "status_session_input",
+            "status_icon_drawable_ctor", "status_icon_bitmap_ctor",
+            "status_icon_bitmap_field", "status_icon_drawable_field",
+            "status_icon_res_field", "status_icon_tint_field",
+            "status_prop_click_key", "status_prop_icon_key",
+            "status_model_get", "status_binder_bind"};
+
+    public record JniTarget(Member method, int switchNum) {
+        public String encode() { return method.encode() + "|" + switchNum; }
+        public static JniTarget decode(String value) {
+            int split = value.lastIndexOf('|');
+            if (split <= 0) throw new IllegalArgumentException("Invalid JNI cache entry");
+            return new JniTarget(Member.decode(value.substring(0, split)), Integer.parseInt(value.substring(split + 1)));
+        }
+    }
 
     public record Member(String owner, String name, String result, List<String> parameters, boolean isStatic) {
         static Member of(MethodReference method, boolean isStatic) {
@@ -88,10 +133,17 @@ public final class ChromeDexIndex {
                     Boolean.parseBoolean(parts[4]));
         }
     }
-    public record Result(Map<String, Member> members, Map<String, String> failures) { }
+    public record Result(Map<String, Member> members, Map<String, String> failures,
+                         Map<String, JniTarget> jniTargets, String siteSearchCtorOrder) {
+        public Result(Map<String, Member> members, Map<String, String> failures) {
+            this(members, failures, Map.of(), "");
+        }
+    }
     final Map<String, ClassDef> classes = new HashMap<>();
     final Map<String, Member> resolved = new LinkedHashMap<>();
+    final Map<String, JniTarget> resolvedJni = new LinkedHashMap<>();
     final Map<String, String> failures = new LinkedHashMap<>();
+    String siteSearchCtorOrder = "";
 
     static final String NAVIGATION_CONTROLLER =
             "Lorg/chromium/content/browser/framehost/NavigationControllerImpl;";
@@ -143,9 +195,11 @@ public final class ChromeDexIndex {
         settings.discoverProfilePreferences();
         suggestions.discoverNtpShortcuts();
         suggestions.discoverOmnibox();
+        new ChromeDexSearchEngines(this).discover();
         // The disk cache requires an explicit result even for a skipped discovery group.
         for (String key : KEYS) if (!resolved.containsKey(key)) failures.putIfAbsent(key, "Host entry unavailable");
-        return new Result(Map.copyOf(resolved), Map.copyOf(failures));
+        for (String key : ChromeDexSearchEngines.JNI_KEYS) if (!resolvedJni.containsKey(key)) failures.putIfAbsent(key, "Host JNI entry unavailable");
+        return new Result(Map.copyOf(resolved), Map.copyOf(failures), Map.copyOf(resolvedJni), siteSearchCtorOrder);
     }
     static final String MOST_VISITED = "Lorg/chromium/chrome/browser/suggestions/mostvisited/MostVisitedSitesBridge;";
     static final String SUGGESTION = "Lorg/chromium/chrome/browser/suggestions/SiteSuggestion;";
@@ -174,7 +228,10 @@ public final class ChromeDexIndex {
             " did not call through to super.onResume()",
             " did not call through to super.onPause()",
             " did not call through to super.onDestroyView()",
-            "MobileMenuDefaultBrowserPromoShown");
+            "MobileMenuDefaultBrowserPromoShown",
+            "SearchEngine_ManualChange",
+            "), is managed=",
+            "custom_search_engine_item_list");
     private List<Method> cachedActivityMethods;
     final List<Method> tileLimitCandidates = new ArrayList<>();
     final List<Method> downloadDelegates = new ArrayList<>();
@@ -298,6 +355,21 @@ public final class ChromeDexIndex {
             String reason = unavailable.getMessage();
             failures.put(key, reason == null ? unavailable.getClass().getSimpleName() : reason);
         }
+    }
+
+    void resolveJni(String key, java.util.function.Supplier<JniTarget> discovery) {
+        try {
+            resolvedJni.put(key, discovery.get());
+        } catch (RuntimeException unavailable) {
+            String reason = unavailable.getMessage();
+            failures.put(key, reason == null ? unavailable.getClass().getSimpleName() : reason);
+        }
+    }
+
+    JniTarget requireJni(String key) {
+        JniTarget result = resolvedJni.get(key);
+        if (result == null) throw new IllegalStateException("JNI dependency unavailable: " + key);
+        return result;
     }
 
     Member require(String key) {

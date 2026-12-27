@@ -42,6 +42,7 @@ final class ChromeSettingsPages {
     static final String FRAGMENT = "org.chromium.chrome.browser.settings.search.EmptyFragment";
     static final String ROUTE = "io.github.chromix.PAGE";
     private static final String PAGE = "io.github.chromix.page_state";
+    private static final String TITLE = "io.github.chromix.title_supplier";
     private static final String LAUNCHER_ACTIVITY = "org.chromium.chrome.browser.document.ChromeLauncherActivity";
     private static final long EXTERNAL_LAUNCH_TTL_MS = 10_000L;
     private static final long COLD_START_WAIT_MS = 1_500L;
@@ -281,6 +282,7 @@ final class ChromeSettingsPages {
             case "incognito_settings" -> R.string.incognito_settings;
             case "hooks" -> R.string.hooks;
             case "backups" -> R.string.backups;
+            case "search_engine_settings" -> R.string.custom_search_engines;
             case "editor" -> hasScriptId ? R.string.edit_script : R.string.install_script;
             default -> R.string.app_name;
         };
@@ -295,6 +297,29 @@ final class ChromeSettingsPages {
         }
     }
 
+    static Object titleSupplier(Object fragment, String title, java.util.function.Supplier<Object> create) {
+        Object existing = HostReflection.getAdditionalInstanceField(fragment, TITLE);
+        if (existing != null) {
+            updateTitleSupplier(existing, title);
+            return existing;
+        }
+        Object created = create.get();
+        HostReflection.setAdditionalInstanceField(fragment, TITLE, created);
+        return created;
+    }
+    private static void updateTitleSupplier(Object supplier, String title) {
+        try {
+            HostReflection.callMethod(supplier, "set", title);
+        } catch (HostReflection.Failure ignored) {
+            // Inline suppliers in unit tests may only expose an initial-value constructor.
+        }
+    }
+    private static void applyStandaloneTitle(Page page) {
+        if (page == null || page.activity == null) return;
+        Intent intent = page.activity.getIntent();
+        if (intent == null || !intent.getBooleanExtra("show_fragment_standalone", false)) return;
+        page.activity.setTitle(ModuleStrings.forHost(page.activity).getString(titleResource(page.args)));
+    }
     void install() {
         boolean inlineTitle = ChromeHostResolver.has("settings_title_inline");
         if (!inlineTitle) ChromeHostResolver.require("settings_title_factory");
@@ -312,13 +337,14 @@ final class ChromeSettingsPages {
                 if (host == null) return;
                 Bundle args = (Bundle) HostReflection.callMethod(hook.thisObject, "getArguments");
                 String title = ModuleStrings.forHost(host).getString(titleResource(args));
-                Object supplier;
-                if (inlineTitle) {
-                    supplier = newTitleSupplier(ChromeHostResolver.require("settings_title_inline").getDeclaringClass(), title);
-                } else {
-                    supplier = ChromeHostResolver.call("settings_title_factory", null);
-                    HostReflection.callMethod(supplier, "set", title);
-                }
+                Object supplier = titleSupplier(hook.thisObject, title, () -> {
+                    if (inlineTitle) {
+                        return newTitleSupplier(ChromeHostResolver.require("settings_title_inline").getDeclaringClass(), title);
+                    }
+                    Object created = ChromeHostResolver.call("settings_title_factory", null);
+                    HostReflection.callMethod(created, "set", title);
+                    return created;
+                });
                 hook.setResult(supplier);
             }
         });
@@ -357,7 +383,7 @@ final class ChromeSettingsPages {
                     if (!ours(fragment)) return;
                     Page page = page(fragment); if (page == null) return;
                     page.active = "resume".equals(event);
-                    if (page.active) { page.refresh.run(); page.guardBack(); }
+                    if (page.active) { applyStandaloneTitle(page); page.refresh.run(); page.guardBack(); }
                     else {
                         page.saveState.run(); page.unregisterBack();
                         if ("destroy".equals(event)) HostReflection.removeAdditionalInstanceField(fragment, PAGE);

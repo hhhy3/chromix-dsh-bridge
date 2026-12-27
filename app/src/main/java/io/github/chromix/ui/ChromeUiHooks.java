@@ -54,10 +54,16 @@ public final class ChromeUiHooks {
                 safely(() -> { adblock.observeActivity(a); engine.observeActivity(a); });
                 safely(() -> ui.consumeExternalLaunch(a));
             }
-            public void onActivityPaused(Activity a) { safely(() -> NtpShortcutsPolicy.paused(a)); }
+            public void onActivityPaused(Activity a) {
+                safely(() -> NtpShortcutsPolicy.paused(a));
+                safely(() -> ChromeSearchEngineHooks.onActivityPaused(a));
+            }
             public void onActivityStopped(Activity a) {}
             public void onActivitySaveInstanceState(Activity a, Bundle b) { safely(() -> ui.saveHostState(a, b)); }
-            public void onActivityDestroyed(Activity a) { safely(() -> { ScriptDownloadPicker.destroyed(a); ui.destroy(a); }); }
+            public void onActivityDestroyed(Activity a) {
+                safely(() -> ChromeSearchEngineHooks.onActivityDestroyed(a));
+                safely(() -> { ScriptDownloadPicker.destroyed(a); ui.destroy(a); });
+            }
         };
         ThreadLocal<Integer> intentDepth = ThreadLocal.withInitial(() -> 0);
         HookInstaller.all(android.app.Instrumentation.class, "callActivityOnNewIntent", new HookInstaller.Callback("ui_intent") {
@@ -96,7 +102,18 @@ public final class ChromeUiHooks {
     }
 
     public static void install(ClassLoader loader, NativeScriptUi ui) {
-        installGroup(HookStatus.Group.OMNIBOX, () -> ChromeOmniboxHooks.install(ui));
+        try {
+            ChromeOmniboxHooks.install(ui);
+        } catch (Throwable failure) {
+            for (String id : new String[]{"omnibox_basic", "omnibox_publish", "omnibox_build", "omnibox_show"}) {
+                if (HookStatus.entry(id).health == HookStatus.Health.PENDING) {
+                    HookStatus.failed(id, failure);
+                }
+            }
+            log(failure);
+        }
+        safely(() -> ChromeSearchEngineHooks.install(ui));
+        safely(() -> SiteSearchDialogHooks.install(ui));
         installGroup(HookStatus.Group.MENU, () -> installMenu(loader, ui));
         installGroup(HookStatus.Group.PAGE_INFO, () -> ChromePageInfoHooks.install(ui));
         installGroup(HookStatus.Group.DOWNLOAD_HOME, () -> ChromeDownloadHooks.installMenu(ui));

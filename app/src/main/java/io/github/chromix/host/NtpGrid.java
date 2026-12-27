@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.chromix.host;
 
-import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.HorizontalScrollView;
-import io.github.chromix.core.ChromixPolicy;
-import io.github.chromix.script.ChromeFlag;
-import io.github.chromix.script.ScriptStore;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import java.util.Arrays;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -21,67 +15,19 @@ public final class NtpGrid {
     static final String TILE = "org.chromium.chrome.browser.suggestions.tile.SuggestionsTileView";
     private static boolean enabled;
     private static boolean awaitingScan;
-    private static volatile boolean expanded;
     private final WeakHashMap<ViewGroup, Cells> layouts = new WeakHashMap<>();
 
-    public static void prepare(Context context, ScriptStore store) {
-        if (!store.chrome(ChromeFlag.NTP_GRID)) {
-            HookStatus.disabled(GRID);
-            HookStatus.disabled(LIMIT);
-            return;
-        }
-        enabled = true;
-        try {
-            if (!ChromixPolicy.PACKAGE.equals(context.getPackageName()) || !android.os.Process.is64Bit()
-                    || !"arm64-v8a".equals(android.os.Build.SUPPORTED_ABIS[0]))
-                throw new IllegalStateException("Unknown native capacity");
-            if (!ChromeHostResolver.shortcutCapacity(context)) {
-                awaitingScan = true;
-                return;
-            }
-            Class<?> commandLine = Class.forName("org.chromium.base.CommandLine", false, context.getClassLoader());
-            Method init = null;
-            for (Method method : HostReflection.declaredMethods(commandLine, "")) {
-                if (!Modifier.isStatic(method.getModifiers()) || method.getReturnType() != void.class
-                        || !Arrays.equals(method.getParameterTypes(), new Class<?>[]{String[].class})) continue;
-                if (init != null) throw new IllegalStateException("Ambiguous command line initialization");
-                init = method;
-            }
-            if (init == null) throw new NoSuchMethodException();
-            HookInstaller.method(init, new HookInstaller.Callback(LIMIT) {
-                @Override protected void beforeCall(HookInstaller.Call call) {
-                    String[] input = (String[]) call.args[0];
-                    String[] updated = withCapacity(input);
-                    expanded = updated != input;
-                    call.args[0] = updated;
-                }
-            });
-        } catch (Exception | LinkageError failure) {
-            HookStatus.failed(LIMIT, failure);
-        }
+    static void prepareState(boolean active) {
+        enabled = active;
+        if (!active) awaitingScan = false;
+    }
+
+    static void setAwaitingScan(boolean awaiting) {
+        awaitingScan = awaiting;
     }
 
     static String[] withCapacity(String[] input) {
-        String[] args = input == null || input.length == 0 ? new String[]{""} : input;
-        if (args[0] == null) return input;
-        int enabled = -1;
-        String prefix = "--enable-features=";
-        for (int i = 1; i < args.length; i++) {
-            String arg = args[i];
-            if (arg == null || arg.equals("--")) return input;
-            if (arg.startsWith(prefix)) {
-                if (enabled >= 0) return input;
-                enabled = i;
-            }
-            if ((arg.startsWith(prefix) || arg.startsWith("--disable-features="))
-                    && arg.contains(NtpCapacity.FEATURE)) return input;
-        }
-        // Chromium takes a signed int and iterates only over saved links. There is no unlimited sentinel.
-        String feature = NtpCapacity.FEATURE + ":" + NtpCapacity.PARAM + "/" + Integer.MAX_VALUE;
-        String[] result = Arrays.copyOf(args, args.length + (enabled < 0 ? 1 : 0));
-        if (enabled < 0) result[args.length] = prefix + feature;
-        else result[enabled] += (args[enabled].equals(prefix) ? "" : ",") + feature;
-        return result;
+        return ChromeCommandLineFeatures.withCapacity(input);
     }
 
     public static void install(ClassLoader loader) {
@@ -97,7 +43,7 @@ public final class NtpGrid {
 
     private static void installLimit() {
         try {
-            if (!expanded) throw new IllegalStateException("Native capacity not configured");
+            if (!ChromeCommandLineFeatures.ntpExpanded()) throw new IllegalStateException("Native capacity not configured");
             HookInstaller.method(ChromeHostResolver.require("ntp_under_limit"), new HookInstaller.Callback(LIMIT) {
                 @Override protected void afterCall(HookInstaller.Call call) {
                     if (!call.hasThrowable()) call.setResult(true);

@@ -32,7 +32,8 @@ import org.json.JSONObject;
 /** Debug-only ADB interface for the running browser process. */
 final class DebugSettingsReceiver extends BroadcastReceiver {
     private static final List<String> KEYS = List.of("adblock.enabled", "userscripts.enabled",
-            "chrome.hideSearchHistory", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
+            "chrome.hideSearchHistory", "chrome.customSearchEngines", "chrome.omniboxEngineBar",
+            "chrome.omniboxEngineDirectSearch", "chrome.startupNewTab", "chrome.keepStartupTabs", "chrome.plusHomepage",
             "chrome.ntpGrid", "chrome.manualNtpShortcutsOnly", "chrome.confirmDownload",
             "chrome.disableWebRtc", "chrome.disableQuic");
     private static final String ACTION = "io.github.chromix.DEBUG_SETTINGS";
@@ -314,6 +315,18 @@ final class DebugSettingsReceiver extends BroadcastReceiver {
             case "chrome.hideSearchHistory" -> {
                 if (value != null) store.setChrome(ChromeFlag.HIDE_SEARCH_HISTORY, value);
                 yield store.chrome(ChromeFlag.HIDE_SEARCH_HISTORY);
+            }
+            case "chrome.customSearchEngines" -> {
+                if (value != null) store.setChrome(ChromeFlag.CUSTOM_SEARCH_ENGINES, value);
+                yield store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES);
+            }
+            case "chrome.omniboxEngineBar" -> {
+                if (value != null) store.setChrome(ChromeFlag.OMNIBOX_ENGINE_BAR, value);
+                yield store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR);
+            }
+            case "chrome.omniboxEngineDirectSearch" -> {
+                if (value != null) store.setChrome(ChromeFlag.OMNIBOX_ENGINE_DIRECT_SEARCH, value);
+                yield store.chrome(ChromeFlag.OMNIBOX_ENGINE_DIRECT_SEARCH);
             }
             case "chrome.confirmDownload" -> {
                 if (value != null) store.setChrome(ChromeFlag.CONFIRM_DOWNLOAD, value);

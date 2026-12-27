@@ -8,6 +8,7 @@ import io.github.chromix.R;
 
 
 
+import io.github.chromix.host.SearchEnginePolicy;
 import io.github.chromix.script.ScriptStore;
 import io.github.chromix.core.BackupArchive;
 import android.app.Activity;
@@ -40,6 +41,8 @@ final class BackupPage {
     private final TextView summaryView;
     private final java.util.concurrent.Executor files;
     private int overviewGeneration;
+    private int overviewEngineCount = -1;
+    private final boolean searchEnginesAvailable;
 
     BackupPage(ChromeSettingsPages.Page page, NativeUi material, ScriptStore store, java.util.concurrent.Executor files,
                Consumer<EnumSet<BackupArchive.Part>> onExport, Runnable onImport) {
@@ -49,6 +52,7 @@ final class BackupPage {
         this.material = material;
         this.store = store;
         this.files = files;
+        this.searchEnginesAvailable = SearchEnginePolicy.canBackupRestore();
 
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(true);
@@ -92,6 +96,10 @@ final class BackupPage {
                 NativeUi.snackbar(v, string(activity, R.string.select_at_least_one_section_to_export), null, null);
                 return;
             }
+            if (selected.contains(BackupArchive.Part.SEARCH_ENGINES)) {
+                confirmSearchEngineExport(activity, material, () -> onExport.accept(selected));
+                return;
+            }
             onExport.accept(selected);
         });
         LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(-2, -2);
@@ -117,11 +125,15 @@ final class BackupPage {
         group.setOrientation(LinearLayout.VERTICAL);
         for (int i = 0; i < parts.length; i++) {
             BackupArchive.Part part = parts[i];
-            String desc = part == BackupArchive.Part.USERSCRIPTS
-                    ? string(activity, R.string.script_source_stored_data_enabled_state_site_settings)
-                    : "";
+            boolean enabled = part != BackupArchive.Part.SEARCH_ENGINES || searchEnginesAvailable;
+            String desc = switch (part) {
+                case USERSCRIPTS -> string(activity, R.string.script_source_stored_data_enabled_state_site_settings);
+                case SEARCH_ENGINES -> enabled ? "" : string(activity, R.string.backup_search_engines_unavailable);
+                default -> "";
+            };
+            boolean initial = enabled && page.args.getBoolean("backup_" + part.key, true);
             View row = buildCheckRow(context, partTitle(activity, part), desc,
-                    page.args.getBoolean("backup_" + part.key, true), i, parts.length,
+                    initial, enabled, i, parts.length,
                     checked -> page.args.putBoolean("backup_" + part.key, checked));
             LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(-1, -2);
             if (i < parts.length - 1) rLp.bottomMargin = dp(2);
@@ -148,6 +160,15 @@ final class BackupPage {
 
     private void refreshOverview() {
         int request = ++overviewGeneration;
+        overviewEngineCount = -1;
+        final ScriptStore.DataOverview[] lastSnapshot = {null};
+        if (SearchEnginePolicy.canBackupRestore()) {
+            SearchEnginePolicy.exportCustomEnginesWhenLoaded(list -> {
+                if (request != overviewGeneration || page.leaving || activity.isFinishing() || activity.isDestroyed()) return;
+                overviewEngineCount = list == null ? 0 : list.size();
+                if (lastSnapshot[0] != null) showOverview(lastSnapshot[0]);
+            });
+        }
         files.execute(() -> {
             ScriptStore.DataOverview result;
             try { result = store.dataOverview(); }
@@ -155,6 +176,7 @@ final class BackupPage {
             ScriptStore.DataOverview snapshot = result;
             activity.runOnUiThread(() -> {
                 if (request != overviewGeneration || page.leaving || activity.isFinishing() || activity.isDestroyed()) return;
+                lastSnapshot[0] = snapshot;
                 if (snapshot == null) summaryView.setText(string(activity, R.string.action_failed));
                 else showOverview(snapshot);
             });
@@ -171,15 +193,51 @@ final class BackupPage {
         text.append(" · ").append(info.subscriptionCount()).append(string(activity, R.string.custom_subscriptions_label));
         if (info.customRuleCount() > 0) text.append(" · ").append(info.customRuleCount()).append(string(activity, R.string.rules_label));
         if (info.disabledSiteCount() > 0) text.append(" · ").append(info.disabledSiteCount()).append(string(activity, R.string.site_exceptions));
+        if (overviewEngineCount > 0) {
+            text.append(" · ").append(ModuleStrings.forHost(activity).getString(
+                    R.string.backup_search_engines_count, overviewEngineCount));
+        }
         summaryView.setText(text.toString());
     }
 
     private EnumSet<BackupArchive.Part> selectedExportParts() {
         EnumSet<BackupArchive.Part> selected = EnumSet.noneOf(BackupArchive.Part.class);
         for (BackupArchive.Part part : BackupArchive.Part.values()) {
+            if (part == BackupArchive.Part.SEARCH_ENGINES && !searchEnginesAvailable) continue;
             if (page.args.getBoolean("backup_" + part.key, true)) selected.add(part);
         }
         return selected;
+    }
+
+    private static void confirmSearchEngineExport(Activity activity, NativeUi material, Runnable onProceed) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        Context themed = NativeUi.settingsContext(activity);
+        Dialog dialog = new Dialog(themed);
+        dialog.setCanceledOnTouchOutside(false);
+        Context ctx = dialog.getContext();
+        LinearLayout box = NativeUi.dialogContainer(ctx);
+        box.addView(NativeUi.dialogTitle(ctx, string(activity, R.string.backup_search_engines_export_title), false),
+                new LinearLayout.LayoutParams(-1, -2));
+        TextView body = NativeUi.dialogBody(ctx, string(activity, R.string.backup_search_engines_export_message), false);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, -2);
+        bodyLp.topMargin = dp(ctx, 10);
+        box.addView(body, bodyLp);
+        LinearLayout actions = NativeUi.dialogActions(ctx, false);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
+        actLp.topMargin = dp(ctx, 20);
+        Button cancel = material.tonalButton(ctx);
+        cancel.setText(string(activity, R.string.cancel));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        Button proceed = material.button(ctx, true);
+        proceed.setText(string(activity, R.string.backup_continue_export));
+        proceed.setOnClickListener(v -> {
+            dialog.dismiss();
+            onProceed.run();
+        });
+        actions.addView(cancel);
+        actions.addView(proceed);
+        box.addView(actions, actLp);
+        NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT);
     }
 
     static String partTitle(Activity activity, BackupArchive.Part part) {
@@ -187,6 +245,7 @@ final class BackupPage {
             case USERSCRIPTS -> R.string.userscripts;
             case ADBLOCK -> R.string.adblock;
             case CHROME -> R.string.chrome_settings;
+            case SEARCH_ENGINES -> R.string.custom_search_engines;
         });
     }
 
@@ -197,6 +256,7 @@ final class BackupPage {
             case ADBLOCK -> preview.subscriptionCount + string(activity, R.string.custom_subscriptions_label)
                     + (preview.customRuleCount == 0 ? "" : " · " + preview.customRuleCount + string(activity, R.string.rules_label))
                     + (preview.disabledSiteCount == 0 ? "" : " · " + preview.disabledSiteCount + string(activity, R.string.site_exceptions));
+            case SEARCH_ENGINES -> ModuleStrings.forHost(activity).getString(R.string.backup_search_engines_detail, preview.searchEngineCount);
         };
     }
 
@@ -257,6 +317,8 @@ final class BackupPage {
         // Available Sections inside the chosen backup
         EnumSet<BackupArchive.Part> available = preview.availableParts();
         EnumSet<BackupArchive.Part> chosen = EnumSet.copyOf(available);
+        boolean enginesAvailable = SearchEnginePolicy.canBackupRestore();
+        if (!enginesAvailable) chosen.remove(BackupArchive.Part.SEARCH_ENGINES);
 
         ScrollView scroll = NativeUi.boundedScroll(ctx, 0.42f);
         LinearLayout sectionBox = new LinearLayout(ctx);
@@ -283,7 +345,10 @@ final class BackupPage {
         BackupArchive.Part[] availableList = available.toArray(new BackupArchive.Part[0]);
         for (int i = 0; i < availableList.length; i++) {
             BackupArchive.Part part = availableList[i];
-            View row = buildCheckRow(ctx, partTitle(activity, part), partDetail(activity, preview, part), true, i, availableList.length,
+            boolean enabled = part != BackupArchive.Part.SEARCH_ENGINES || enginesAvailable;
+            String detail = partDetail(activity, preview, part);
+            if (!enabled) detail += " · " + string(activity, R.string.backup_search_engines_unavailable);
+            View row = buildCheckRow(ctx, partTitle(activity, part), detail, enabled, enabled, i, availableList.length,
                     checked -> {
                         if (checked) chosen.add(part);
                         else chosen.remove(part);
@@ -356,7 +421,7 @@ final class BackupPage {
     }
 
     private static View buildCheckRow(Context ctx, String title, String subtitle, boolean initial,
-                                      int index, int total, Consumer<Boolean> onChange) {
+                                      boolean enabled, int index, int total, Consumer<Boolean> onChange) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -364,7 +429,8 @@ final class BackupPage {
         row.setPaddingRelative(dp(ctx, 16), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12));
         row.setBackground(NativeUi.groupedItemShape(ctx, NativeUi.groupSurface(ctx), index, total));
         row.setClipToOutline(true);
-        NativeUi.selectable(row, index == 0 || index == total - 1 ? 20 : 5);
+        if (enabled) NativeUi.selectable(row, index == 0 || index == total - 1 ? 20 : 5);
+        else row.setAlpha(0.55f);
 
         LinearLayout textCol = new LinearLayout(ctx);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -384,6 +450,7 @@ final class BackupPage {
 
         CheckBox box = new CheckBox(ctx);
         box.setChecked(initial);
+        box.setEnabled(enabled);
         box.setMinHeight(dp(ctx, 48));
         box.setMinWidth(dp(ctx, 48));
         box.setButtonTintList(android.content.res.ColorStateList.valueOf(NativeUi.accent(ctx)));
@@ -391,11 +458,16 @@ final class BackupPage {
         box.setFocusable(false);
         row.addView(box, new LinearLayout.LayoutParams(-2, -2));
 
-        row.setOnClickListener(v -> {
-            boolean next = !box.isChecked();
-            box.setChecked(next);
-            onChange.accept(next);
-        });
+        if (enabled) {
+            row.setOnClickListener(v -> {
+                boolean next = !box.isChecked();
+                box.setChecked(next);
+                onChange.accept(next);
+            });
+        } else {
+            row.setEnabled(false);
+            row.setClickable(false);
+        }
         return row;
     }
 

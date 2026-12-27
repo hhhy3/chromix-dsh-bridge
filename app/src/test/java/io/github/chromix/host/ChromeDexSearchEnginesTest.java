@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.chromix.host;
+
+import io.github.chromix.host.SearchEnginePolicy.Engine;
+import java.io.File;
+import java.util.List;
+import java.util.Set;
+import org.jf.dexlib2.Opcode;
+import org.jf.dexlib2.immutable.ImmutableClassDef;
+import org.jf.dexlib2.immutable.ImmutableField;
+import org.jf.dexlib2.immutable.ImmutableMethod;
+import org.jf.dexlib2.immutable.ImmutableMethodImplementation;
+import org.jf.dexlib2.immutable.ImmutableMethodParameter;
+import org.jf.dexlib2.immutable.instruction.ImmutableInstruction10x;
+import org.jf.dexlib2.immutable.instruction.ImmutableInstruction11n;
+import org.jf.dexlib2.immutable.instruction.ImmutableInstruction11x;
+import org.jf.dexlib2.immutable.instruction.ImmutableInstruction22c;
+import org.jf.dexlib2.immutable.instruction.ImmutableInstruction35c;
+import org.jf.dexlib2.immutable.instruction.ImmutableInstruction3rc;
+import org.jf.dexlib2.immutable.reference.ImmutableFieldReference;
+import org.jf.dexlib2.immutable.reference.ImmutableMethodReference;
+import org.junit.Test;
+import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
+
+public final class ChromeDexSearchEnginesTest {
+    private static final String DIR = "chrome-apks/com.android.chrome/159.0.8154.112/815411204-arm64-v8a";
+
+    private static File resolve(String name) {
+        File direct = new File(DIR, name);
+        if (direct.isFile()) return direct;
+        return new File("..", DIR + "/" + name);
+    }
+
+    @Test public void resolvesAllSearchEngineKeysAndElfBuildOnChrome159() throws Exception {
+        File base = resolve("base.apk");
+        File split = resolve("split_chrome.apk");
+        assumeTrue("Chrome 159 archive missing", base.isFile() && split.isFile());
+
+        var result = ChromeDexIndex.scan(List.of(base, split));
+        StringBuilder missing = new StringBuilder();
+        for (String key : ChromeDexSearchEngines.KEYS) {
+            if (!result.members().containsKey(key)) {
+                missing.append("\n  key ").append(key).append(": ").append(result.failures().get(key));
+            }
+        }
+        for (String key : ChromeDexSearchEngines.JNI_KEYS) {
+            if (!result.jniTargets().containsKey(key)) {
+                missing.append("\n  jni ").append(key).append(": ").append(result.failures().get(key));
+            }
+        }
+        if (missing.length() > 0) fail("Missing Chrome 159 bindings:" + missing);
+        assertEquals("0,1,2,3,4", result.siteSearchCtorOrder());
+        assertEquals(0xbc, result.jniTargets().get("turl_jni_get_all").switchNum());
+        assertEquals(0x24, result.jniTargets().get("turl_jni_set_default").switchNum());
+        assertEquals(0x53, result.jniTargets().get("turl_jni_is_managed").switchNum());
+        assertEquals(0x4e, result.jniTargets().get("site_search_cat_create").switchNum());
+        assertEquals(0x5, result.jniTargets().get("site_search_cat_list").switchNum());
+        assertEquals(1, result.jniTargets().get("turl_jni_display_url").switchNum());
+        assertEquals(2, result.jniTargets().get("turl_jni_add").switchNum());
+        assertEquals(0x2d, result.jniTargets().get("turl_jni_remove").switchNum());
+        assertFalse(result.members().get("site_search_dialog_add_save").owner().isEmpty());
+        assertEquals(List.of("Landroid/graphics/drawable/Drawable;"),
+                result.members().get("preference_icon").parameters());
+        assertEquals(ChromeDexSearchEngines.CHROME_BASE_PREF,
+                result.members().get("preference_bind").owner());
+        assertEquals(1, result.members().get("preference_bind").parameters().size());
+        assertEquals("V", result.members().get("preference_bind").result());
+        assertEquals("Landroid/view/View;",
+                result.members().get("view_holder_item_view").result());
+        assertEquals(List.of(ChromeDexIndex.PROFILE, ChromeDexSearchEngines.TURL_SERVICE),
+                result.members().get("status_fusebox_enabled").parameters());
+        assertEquals("Z", result.members().get("status_fusebox_enabled").result());
+        assertTrue(result.members().get("status_fusebox_enabled").isStatic());
+        assertEquals(List.of("I"), result.members().get("status_med_update").parameters());
+        assertEquals(List.of(ChromeDexSearchEngines.ON_CLICK),
+                result.members().get("status_med_set_click").parameters());
+        assertEquals(ChromeDexSearchEngines.ON_CLICK,
+                result.members().get("status_med_fusebox_click").result());
+        assertEquals(result.members().get("status_med_update").owner(),
+                result.members().get("status_med_fusebox_click").owner());
+        assertEquals("Landroid/widget/ImageView;",
+                result.members().get("status_view_icon_image").result());
+        assertEquals(ChromeDexSearchEngines.STATUS_VIEW,
+                result.members().get("status_view_icon_image").owner());
+        assertFalse(result.members().get("status_binder_bind").owner().isEmpty());
+        assertEquals(result.members().get("omnibox_show").owner(),
+                result.members().get("omnibox_med_strip_keyword").owner());
+        assertEquals(ChromeDexIndex.STRING,
+                result.members().get("omnibox_med_strip_keyword").result());
+        assertEquals(List.of(ChromeDexIndex.STRING),
+                result.members().get("omnibox_med_strip_keyword").parameters());
+        // Verify cached round-trip encoding of JniTarget.
+        for (var entry : result.jniTargets().entrySet()) {
+            var decoded = ChromeDexIndex.JniTarget.decode(entry.getValue().encode());
+            assertEquals(entry.getValue(), decoded);
+        }
+        var elf = NtpCapacity.scanAll(base);
+        assertFalse("Expected valid siteSearchBuild", elf.siteSearchBuild().isEmpty());
+        assertFalse("Expected valid capacityBuild", elf.capacityBuild().isEmpty());
+        assertEquals(elf.capacityBuild(), elf.siteSearchBuild());
+        assertTrue(NtpCapacity.current(base, elf.siteSearchBuild()));
+    }
+
+    @Test public void sortsAndDeduplicatesEnginesWithoutStarterPacks() {
+        var sorted = SearchEnginePolicy.sortForBar(List.of(
+                new Engine("@tabs", "Tabs", false, false, true, null),
+                new Engine("gh", "GitHub", false, false, true, null),
+                new Engine("bing.com", "Bing", false, true, false, null),
+                new Engine("google.com", "Google", true, true, false, null),
+                new Engine("gh", "GitHub Dup", false, false, true, null)
+        ));
+        assertEquals(List.of("google.com", "bing.com", "gh"),
+                sorted.stream().map(Engine::keyword).toList());
+    }
+
+    @Test public void picksBuiltInDefaultPreferringGoogle() {
+        var custom = new Engine("ddg", "DuckDuckGo", true, false, true, null);
+        var bing = new Engine("bing.com", "Bing", false, true, false, null);
+        var google = new Engine("google.com", "Google", false, true, false, null);
+        var tabs = new Engine("@tabs", "Tabs", false, true, false, null);
+        assertEquals("google.com",
+                SearchEnginePolicy.pickBuiltInDefault(List.of(tabs, custom, bing, google)).keyword());
+        assertEquals("bing.com",
+                SearchEnginePolicy.pickBuiltInDefault(List.of(tabs, custom, bing)).keyword());
+        assertNull(SearchEnginePolicy.pickBuiltInDefault(List.of(tabs, custom)));
+        assertNull(SearchEnginePolicy.pickBuiltInDefault(List.of()));
+    }
+
+    @Test public void resolvesRenamedSiteSearchDialogAndRejectsAmbiguity() {
+        var turl = new ImmutableClassDef(ChromeDexSearchEngines.TURL, 1, "Ljava/lang/Object;",
+                List.of(), null, Set.of(),
+                List.of(new ImmutableField(ChromeDexSearchEngines.TURL, "nptr", "J", 2, null, Set.of(), Set.of())),
+                List.of(new ImmutableMethod(ChromeDexSearchEngines.TURL, "getNativePtr", List.of(), "J", 1,
+                        Set.of(), Set.of(), new ImmutableMethodImplementation(2, List.of(
+                                new ImmutableInstruction22c(Opcode.IGET_WIDE, 0, 1,
+                                        new ImmutableFieldReference(ChromeDexSearchEngines.TURL, "nptr", "J")),
+                                new ImmutableInstruction11x(Opcode.RETURN_WIDE, 0)), List.of(), List.of()))));
+        var service = new ImmutableClassDef(ChromeDexSearchEngines.TURL_SERVICE, 1, "Ljava/lang/Object;",
+                List.of(), null, Set.of(),
+                List.of(new ImmutableField(ChromeDexSearchEngines.TURL_SERVICE, "cptr", "J", 2, null, Set.of(), Set.of())),
+                List.of());
+        var saveIface = new ImmutableClassDef("Lren/Save;", 0x601, "Ljava/lang/Object;",
+                List.of(), null, Set.of(), List.of(), List.of());
+        var addImpl = new ImmutableClassDef("Lren/Add;", 1, "Ljava/lang/Object;",
+                List.of("Lren/Save;"), null, Set.of(),
+                List.of(new ImmutableField("Lren/Add;", "svc", ChromeDexSearchEngines.TURL_SERVICE, 2, null, Set.of(), Set.of())),
+                List.of(new ImmutableMethod("Lren/Add;", "go", List.of(
+                        new ImmutableMethodParameter(ChromeDexIndex.STRING, Set.of(), null),
+                        new ImmutableMethodParameter(ChromeDexIndex.STRING, Set.of(), null),
+                        new ImmutableMethodParameter(ChromeDexIndex.STRING, Set.of(), null)),
+                        "V", 1, Set.of(), Set.of(), new ImmutableMethodImplementation(10, List.of(
+                                new ImmutableInstruction22c(Opcode.IGET_OBJECT, 6, 6,
+                                        new ImmutableFieldReference("Lren/Add;", "svc", ChromeDexSearchEngines.TURL_SERVICE)),
+                                new ImmutableInstruction22c(Opcode.IGET_WIDE, 1, 6,
+                                        new ImmutableFieldReference(ChromeDexSearchEngines.TURL_SERVICE, "cptr", "J")),
+                                new ImmutableInstruction11n(Opcode.CONST_4, 0, 5),
+                                new ImmutableInstruction3rc(Opcode.INVOKE_STATIC_RANGE, 0, 6,
+                                        new ImmutableMethodReference("LJ/N;", "ZJOOO",
+                                                List.of("I", "J", "Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;"),
+                                                "Z")),
+                                new ImmutableInstruction10x(Opcode.RETURN_VOID)), List.of(), List.of()))));
+        var med1 = dialogMediator("Lren/Med;");
+        var coord = new ImmutableClassDef("Lren/Coord;", 1, "Ljava/lang/Object;",
+                List.of(), null, Set.of(), List.of(),
+                List.of(new ImmutableMethod("Lren/Coord;", "open", List.of(
+                        new ImmutableMethodParameter("Landroid/view/View;", Set.of(), null),
+                        new ImmutableMethodParameter("Lren/Med;", Set.of(), null),
+                        new ImmutableMethodParameter("I", Set.of(), null),
+                        new ImmutableMethodParameter("I", Set.of(), null)),
+                        ChromeDexIndex.PROPERTY, 1, Set.of(), Set.of(), null)));
+        var removeCtrl = new ImmutableClassDef("Lren/Remove;", 1, "Ljava/lang/Object;",
+                List.of(), null, Set.of(),
+                List.of(new ImmutableField("Lren/Remove;", "coord", "Lren/Coord;", 2, null, Set.of(), Set.of()),
+                        new ImmutableField("Lren/Remove;", "turl", ChromeDexSearchEngines.TURL, 2, null, Set.of(), Set.of())),
+                List.of(new ImmutableMethod("Lren/Remove;", "confirm", List.of(
+                        new ImmutableMethodParameter(ChromeDexIndex.PROPERTY, Set.of(), null),
+                        new ImmutableMethodParameter("I", Set.of(), null)),
+                        "V", 1, Set.of(), Set.of(), new ImmutableMethodImplementation(10, List.of(
+                                new ImmutableInstruction22c(Opcode.IGET_OBJECT, 4, 7,
+                                        new ImmutableFieldReference("Lren/Remove;", "svc", ChromeDexSearchEngines.TURL_SERVICE)),
+                                new ImmutableInstruction22c(Opcode.IGET_WIDE, 1, 4,
+                                        new ImmutableFieldReference(ChromeDexSearchEngines.TURL_SERVICE, "cptr", "J")),
+                                new ImmutableInstruction11n(Opcode.CONST_4, 0, 6),
+                                new ImmutableInstruction35c(Opcode.INVOKE_STATIC, 4, 0, 1, 2, 3, 0,
+                                        new ImmutableMethodReference("LJ/N;", "ZJO",
+                                                List.of("I", "J", "Ljava/lang/Object;"), "Z")),
+                                new ImmutableInstruction10x(Opcode.RETURN_VOID)), List.of(), List.of()))));
+
+        var ok = ChromeDexIndex.scanClasses(List.of(turl, service, saveIface, addImpl, med1, coord, removeCtrl));
+        assertEquals("Lren/Med;", ok.members().get("site_search_dialog_init").owner());
+        assertEquals("svc", ok.members().get("site_search_dialog_service").name());
+        assertEquals("open", ok.members().get("site_search_dialog_build").name());
+        assertEquals(7, ok.jniTargets().get("turl_jni_display_url").switchNum());
+        assertEquals(5, ok.jniTargets().get("turl_jni_add").switchNum());
+        assertEquals(6, ok.jniTargets().get("turl_jni_remove").switchNum());
+        assertEquals("Lren/Add;", ok.members().get("site_search_dialog_add_save").owner());
+        assertEquals("go", ok.members().get("site_search_dialog_add_save").name());
+
+        var ambiguous = ChromeDexIndex.scanClasses(List.of(turl, service, saveIface, addImpl, med1, dialogMediator("Lren/Med2;"), coord));
+        assertFalse(ambiguous.members().containsKey("site_search_dialog_init"));
+        assertFalse(ambiguous.jniTargets().containsKey("turl_jni_display_url"));
+    }
+
+    public static final class SettingsNavRecorder {
+        Class<?> fragmentClass;
+        android.os.Bundle args;
+        boolean addToBackStack;
+
+        public void startSettings(android.content.Context context, Class<?> fragmentClass,
+                android.os.Bundle args, boolean addToBackStack) {
+            this.fragmentClass = fragmentClass;
+            this.args = args;
+            this.addToBackStack = addToBackStack;
+        }
+    }
+
+    @Test public void openSettingsPassesAddToBackStackTrue() throws Exception {
+        SettingsNavRecorder recorder = new SettingsNavRecorder();
+        var method = SettingsNavRecorder.class.getMethod("startSettings",
+                android.content.Context.class, Class.class, android.os.Bundle.class, boolean.class);
+        SearchEnginePolicy.invokeOpenSettings(method, recorder, null, String.class);
+        assertEquals(String.class, recorder.fragmentClass);
+        assertNull(recorder.args);
+        assertTrue(recorder.addToBackStack);
+    }
+
+    private static ImmutableClassDef dialogMediator(String name) {
+        return new ImmutableClassDef(name, 1, "Ljava/lang/Object;", List.of(), null, Set.of(),
+                List.of(new ImmutableField(name, "svc", ChromeDexSearchEngines.TURL_SERVICE, 2, null, Set.of(), Set.of())),
+                List.of(new ImmutableMethod(name, "prep", List.of(
+                        new ImmutableMethodParameter(ChromeDexIndex.PROPERTY, Set.of(), null),
+                        new ImmutableMethodParameter("Lren/Save;", Set.of(), null),
+                        new ImmutableMethodParameter(ChromeDexSearchEngines.TURL, Set.of(), null)),
+                        "V", 1, Set.of(), Set.of(), new ImmutableMethodImplementation(8, List.of(
+                                new ImmutableInstruction22c(Opcode.IGET_OBJECT, 4, 3,
+                                        new ImmutableFieldReference(name, "svc", ChromeDexSearchEngines.TURL_SERVICE)),
+                                new ImmutableInstruction22c(Opcode.IGET_WIDE, 4, 4,
+                                        new ImmutableFieldReference(ChromeDexSearchEngines.TURL_SERVICE, "cptr", "J")),
+                                new ImmutableInstruction22c(Opcode.IGET_WIDE, 0, 7,
+                                        new ImmutableFieldReference(ChromeDexSearchEngines.TURL, "nptr", "J")),
+                                new ImmutableInstruction11n(Opcode.CONST_4, 2, 7),
+                                new ImmutableInstruction35c(Opcode.INVOKE_STATIC, 5, 2, 4, 5, 0, 1,
+                                        new ImmutableMethodReference("LJ/N;", "OJJ",
+                                                List.of("I", "J", "J"), "Ljava/lang/Object;")),
+                                new ImmutableInstruction10x(Opcode.RETURN_VOID)), List.of(), List.of()))));
+    }
+}
