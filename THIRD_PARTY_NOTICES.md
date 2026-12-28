@@ -102,3 +102,11 @@ Basic challenge handling. It does not use a browser Cookie jar or a global Authe
 ## Android content filtering
 
 The module uses Brave Software's adblock-rust 0.13.6 (MPL-2.0), JavaScript resources from brave/adblock-resources (MPL-2.0 with individual source notices), and scriptlet functions from Brave's fork of uBlock Origin (Copyright Raymond Hill and contributors, GPL-3.0-or-later). See the [pinned resource sources](adblock-rust/resources/brave/README.md) and the [Cargo lockfile](adblock-rust/Cargo.lock).
+
+## dsh-go-browse-use browser helpers
+
+`app/src/main/resources/io/github/chromix/bridge/page.js` is generated from the
+page-side command helpers in the dsh-go-browse-use browser extension
+(Copyright (c) 2026 dsh-go-browse-use contributors, MIT License). The bundled
+license is reproduced in `app/src/main/assets/licenses/dsh-go-browse-use.txt`.
+Source: https://github.com/YOUNG-FELIX/dsh-go-browse-use

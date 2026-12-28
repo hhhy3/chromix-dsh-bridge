@@ -3,23 +3,25 @@
   <h1>chromix</h1>
   <p>为 Android 版 Google Chrome 带来用户脚本、Rust 广告拦截与实用浏览器增强的 LSPosed 模块</p>
   <p>
-    <a href="https://github.com/sa-yuyu/chromix/releases"><img src="https://img.shields.io/github/v/release/sa-yuyu/chromix?include_prereleases&style=flat-square&label=Release" alt="Release" /></a>
-    <a href="https://github.com/sa-yuyu/chromix/releases"><img src="https://img.shields.io/github/downloads/sa-yuyu/chromix/total?style=flat-square&label=Downloads" alt="Downloads" /></a>
-    <a href="https://github.com/sa-yuyu/chromix/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/sa-yuyu/chromix/build.yml?style=flat-square&label=CI" alt="CI" /></a>
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/releases"><img src="https://img.shields.io/github/v/release/hhhy3/chromix-dsh-bridge?include_prereleases&style=flat-square&label=Release" alt="Release" /></a>
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/releases"><img src="https://img.shields.io/github/downloads/hhhy3/chromix-dsh-bridge/total?style=flat-square&label=Downloads" alt="Downloads" /></a>
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/hhhy3/chromix-dsh-bridge/build.yml?style=flat-square&label=CI" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Android-9%2B%20(arm64--v8a)-3DDC84?style=flat-square" alt="Android 9+" />
     <img src="https://img.shields.io/badge/LSPosed-API%20102-6750A4?style=flat-square" alt="LSPosed API 102" />
-    <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/sa-yuyu/chromix?style=flat-square" alt="License" /></a>
+    <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/hhhy3/chromix-dsh-bridge?style=flat-square" alt="License" /></a>
   </p>
   <p>
     <strong>简体中文</strong> · <a href="README.en.md">English</a>
   </p>
   <p>
-    <a href="https://github.com/sa-yuyu/chromix/releases">下载 APK</a> ·
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/releases">下载 APK</a> ·
     <a href="#快速开始">快速开始</a> ·
     <a href="#chrome-版本适配">Chrome 版本</a> ·
-    <a href="https://github.com/sa-yuyu/chromix/issues">反馈问题</a>
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/issues">反馈问题</a>
   </p>
 </div>
+
+> 本仓库是 [sa-yuyu/chromix](https://github.com/sa-yuyu/chromix) 的独立分支，在原有功能上集成了 dsh-go-browse-use 浏览器桥接。上游版权与 GPL-3.0 许可保持不变。
 
 ## 核心特性
 
@@ -30,11 +32,21 @@
 - **隐私与无痕隔离**：完全本地运行、零遥测与数据上报；无痕模式默认关闭，可按广告拦截、用户脚本、外部下载器分别启用，无痕下的拦截计数与模块日志均不落盘。
 - **备份与恢复**：一键导出用户脚本、自定义广告规则与 Chrome 设置为 ZIP，恢复前支持预览并按分区合并或覆盖。
 
+## 与 dsh-go 浏览器桥接
+
+Chromix 可以在 Android Chrome 进程内充当 [dsh-go-browse-use](https://github.com/YOUNG-FELIX/dsh-go-browse-use) 的“虚拟浏览器扩展”，不需要 Chrome 支持真实扩展：
+
+1. 在 dsh-go 中安装并打开 **dsh-go-browse-use**，在「浏览器桥接」面板点击「打开桥接」；桥接默认监听 `127.0.0.1:8790`。
+2. Chromix 会自动连接。桥接里还没有任何已配对实例时，Chromix 会自动配对；如果已有其他已配对实例，请到 Chrome 的 **设置 → chromix → 模块设置 → DSH 浏览器桥接** 输入 dsh-go 面板显示的 6 位配对码。
+3. 之后直接让 dsh-go 调用原有的 `browser` 工具即可：`tabs`、`text`、`snapshot`、`click`、`fill`、`eval`、`goto`、`shot`、`cookies`、`fetch` 等页面与标签操作都可用。
+
+当前 Android Chrome 版本暂不支持 `history`、`bookmarks`、`tab.group` 等依赖桌面扩展 API 的动作；`cookie` 仍只回传元数据，截图会保存为文件路径，页面结果沿用 dsh-go-browse-use 的脱敏规则。桥接令牌只保存在 Chrome 的私有设置中，通信只走本机回环地址。
+
 ## 快速开始
 
 **环境要求**：Android 9+（`arm64-v8a`）、LSPosed（API 102）、Google Chrome 稳定版（`com.android.chrome`）。
 
-1. 前往 [Releases](https://github.com/sa-yuyu/chromix/releases) 下载并安装 APK（日常推荐正式版，体验新特性可选 Pre-release）。
+1. 前往 [Releases](https://github.com/hhhy3/chromix-dsh-bridge/releases) 下载并安装 APK（日常推荐正式版，体验新特性可选 Pre-release）。
 2. 在 **LSPosed 管理器** 中启用 **chromix**，作用域仅勾选 **Chrome**（`com.android.chrome`）。
 3. 强行停止并重新打开 Chrome，随后在 **⋮ → 设置 → chromix** 管理全部功能；针对当前网页可点击地址栏左侧**网站控件**或右上角 **⋮**。
 
@@ -71,7 +83,7 @@ chromix 在运行时动态定位并校验 Java 与原生入口（按构建隔离
 
 - **入口异常**：核对 Chrome 稳定版与 LSPosed 作用域，强行停止并重开 Chrome；也可从 **chromix 应用首页 → 打开模块设置** 进入（Chrome 设置入口不可用时自动回退内置设置页）。
 - **查看日志与反馈**：在 **模块设置 → 调试** 查看 **Hook 状态**、**模块日志** 与 **网络请求日志**（仅当前进程有效）；在用户脚本页点击 **⋮ → 脚本日志** 查看脚本输出。
-- **提交 Issue**：在 **模块日志 → ⋮ → 导出诊断报告** 预览保存（或在 Hook 状态页点击「复制报告」），附带故障时间与复现步骤前往 [Issues](https://github.com/sa-yuyu/chromix/issues) 反馈；分享脚本日志前请检查隐私信息。
+- **提交 Issue**：在 **模块日志 → ⋮ → 导出诊断报告** 预览保存（或在 Hook 状态页点击「复制报告」），附带故障时间与复现步骤前往 [Issues](https://github.com/hhhy3/chromix-dsh-bridge/issues) 反馈；分享脚本日志前请检查隐私信息。
 
 </details>
 

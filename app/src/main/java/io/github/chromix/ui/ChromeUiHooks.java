@@ -32,10 +32,16 @@ public final class ChromeUiHooks {
     private static final int ADBLOCK_MENU_ID = 0x00cf0102;
     private static final String CATEGORY_KEY = "chrome_probe_module";
     private static volatile java.lang.ref.WeakReference<Activity> lastResumed = new java.lang.ref.WeakReference<>(null);
+    private static volatile java.lang.ref.WeakReference<Activity> lastTabbed = new java.lang.ref.WeakReference<>(null);
     private ChromeUiHooks() {}
 
     public static Activity lastResumedActivity() {
         Activity activity = lastResumed.get();
+        return activity == null || activity.isFinishing() || activity.isDestroyed() ? null : activity;
+    }
+
+    public static Activity lastTabbedActivity() {
+        Activity activity = lastTabbed.get();
         return activity == null || activity.isFinishing() || activity.isDestroyed() ? null : activity;
     }
 
@@ -50,6 +56,9 @@ public final class ChromeUiHooks {
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
+                if (a.getClass().getName().endsWith("ChromeTabbedActivity")) {
+                    lastTabbed = new java.lang.ref.WeakReference<>(a);
+                }
                 safely(() -> NtpShortcutsPolicy.resumed(a));
                 safely(() -> { adblock.observeActivity(a); engine.observeActivity(a); });
                 safely(() -> ui.consumeExternalLaunch(a));

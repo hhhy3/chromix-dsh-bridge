@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.chromix.bridge;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.UUID;
+
+/** Persistent settings for the Android Chrome side of the dsh-go browser bridge. */
+final class BridgeConfig {
+    private static final String FILE = "chromix_bridge";
+    private static final String ENABLED = "enabled";
+    private static final String PORT = "port";
+    private static final String TOKEN = "token";
+    private static final String TOKEN_EXPIRES = "token_expires";
+    private static final String SID = "sid";
+
+    private final SharedPreferences prefs;
+
+    BridgeConfig(Context context) {
+        Context app = context.getApplicationContext();
+        if (app == null) app = context;
+        prefs = app.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    boolean enabled() {
+        return prefs.getBoolean(ENABLED, true);
+    }
+
+    void setEnabled(boolean enabled) {
+        prefs.edit().putBoolean(ENABLED, enabled).apply();
+    }
+
+    int port() {
+        return prefs.getInt(PORT, 8790);
+    }
+
+    String token() {
+        return prefs.getString(TOKEN, "");
+    }
+
+    long tokenExpiresAt() {
+        return prefs.getLong(TOKEN_EXPIRES, 0L);
+    }
+
+    void setToken(String token, long expiresAt) {
+        prefs.edit().putString(TOKEN, token == null ? "" : token)
+                .putLong(TOKEN_EXPIRES, expiresAt).apply();
+    }
+
+    void clearToken() {
+        prefs.edit().remove(TOKEN).remove(TOKEN_EXPIRES).apply();
+    }
+
+    String sid() {
+        String sid = prefs.getString(SID, "");
+        if (!sid.isEmpty()) return sid;
+        String generated = "chromix-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        prefs.edit().putString(SID, generated).apply();
+        return generated;
+    }
+}

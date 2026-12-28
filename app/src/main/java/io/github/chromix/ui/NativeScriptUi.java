@@ -335,7 +335,7 @@ public final class NativeScriptUi {
                 case "editor" -> managerPage.buildFallbackEditor(page);
                 case "detail" -> new ScriptDetailsPage(this, page).root;
                 case "adblock" -> AdBlockSettingsPage.overview(this, page);
-                case "module", "script_settings", "incognito_settings", "chrome_settings", "downloader_settings" -> nativeSettings(page);
+                case "module", "script_settings", "incognito_settings", "chrome_settings", "downloader_settings", "bridge" -> nativeSettings(page);
                 case "backups" -> {
                     updateObservers.add(new WeakReference<>(page));
                     yield new BackupPage(page, material, store, this::runFile,
@@ -485,6 +485,7 @@ public final class NativeScriptUi {
                             page.refresh.run();
                         });
                 prefs.link(features, strings.getString(R.string.chrome_settings), "", "chrome_settings");
+                prefs.link(features, strings.getString(R.string.dsh_bridge), strings.getString(R.string.dsh_bridge_summary), "bridge");
                 Object data = prefs.category(strings.getString(R.string.data_management));
                 prefs.link(data, strings.getString(R.string.backups), "", "backups");
                 Object debug = prefs.category(strings.getString(R.string.debug));
@@ -551,6 +552,7 @@ public final class NativeScriptUi {
                 };
             }
             case "chrome_settings", "downloader_settings" -> ChromeSettingsPage.build(this, page, prefs, downloaders);
+            case "bridge" -> BridgeSettingsPage.build(this, page, prefs);
             case "script_settings" -> {
                 Object permissions = prefs.category(strings.getString(R.string.script_permissions));
                 Object httpOnly = prefs.toggle(permissions, strings.getString(R.string.allow_httponly),

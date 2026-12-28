@@ -106,6 +106,21 @@ public final class ChromeHost {
     }
 
     public static int tabId(Object tab) { return (Integer) HostReflection.callMethod(tab, "getId"); }
+    public static int tabCount(Object model) { return (Integer) HostReflection.callMethod(model, "getCount"); }
+    public static Object tabAt(Object model, int index) { return HostReflection.callMethod(model, "getTabAt", index); }
+    public static Object tabContents(Object tab) { return HostReflection.callMethod(tab, "getWebContents"); }
+    public static String tabUrl(Object tab) { return urlSpec(HostReflection.callMethod(tab, "getUrl")); }
+    public static boolean tabIncognito(Object tab) {
+        return Boolean.TRUE.equals(HostReflection.callMethod(tab, "isIncognito"));
+    }
+    public static String tabTitle(Object tab) {
+        try {
+            Object title = HostReflection.callMethod(tab, "getTitle");
+            return title instanceof String ? (String) title : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
     public static void selectTab(Object model, int index) throws Exception {
         // TabModelJniBridge's @CalledByNative setIndex(int) preserves the source contract
         // and selects with FROM_USER, without resolving the obfuscated implementation.

@@ -277,6 +277,7 @@ final class ChromeSettingsPages {
             case "module" -> R.string.module_settings;
             case "chrome_settings" -> R.string.chrome_settings;
             case "downloader_settings" -> R.string.chrome_settings;
+            case "bridge" -> R.string.dsh_bridge;
             case "script_settings" -> R.string.script_settings;
             case "incognito_settings" -> R.string.incognito_settings;
             case "hooks" -> R.string.hooks;

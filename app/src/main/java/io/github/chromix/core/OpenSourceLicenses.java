@@ -104,6 +104,14 @@ public final class OpenSourceLicenses {
                     io.github.chromix.R.string.license_mozilla_public_suffix_list,
                     "https://github.com/publicsuffix/list",
                     "public-suffix-list.txt"
+            ),
+            new Entry(
+                    "dsh-go-browse-use browser helpers",
+                    "dsh-go-browse-use contributors",
+                    "MIT",
+                    io.github.chromix.R.string.license_dsh_go_browse_use,
+                    "https://github.com/YOUNG-FELIX/dsh-go-browse-use",
+                    "dsh-go-browse-use.txt"
             )
     );
 

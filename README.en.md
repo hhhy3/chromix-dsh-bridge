@@ -3,23 +3,25 @@
   <h1>chromix</h1>
   <p>An LSPosed module bringing userscripts, Rust-powered ad blocking, and browser enhancements to Google Chrome on Android</p>
   <p>
-    <a href="https://github.com/sa-yuyu/chromix/releases"><img src="https://img.shields.io/github/v/release/sa-yuyu/chromix?include_prereleases&style=flat-square&label=Release" alt="Release" /></a>
-    <a href="https://github.com/sa-yuyu/chromix/releases"><img src="https://img.shields.io/github/downloads/sa-yuyu/chromix/total?style=flat-square&label=Downloads" alt="Downloads" /></a>
-    <a href="https://github.com/sa-yuyu/chromix/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/sa-yuyu/chromix/build.yml?style=flat-square&label=CI" alt="CI" /></a>
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/releases"><img src="https://img.shields.io/github/v/release/hhhy3/chromix-dsh-bridge?include_prereleases&style=flat-square&label=Release" alt="Release" /></a>
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/releases"><img src="https://img.shields.io/github/downloads/hhhy3/chromix-dsh-bridge/total?style=flat-square&label=Downloads" alt="Downloads" /></a>
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/hhhy3/chromix-dsh-bridge/build.yml?style=flat-square&label=CI" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Android-9%2B%20(arm64--v8a)-3DDC84?style=flat-square" alt="Android 9+" />
     <img src="https://img.shields.io/badge/LSPosed-API%20102-6750A4?style=flat-square" alt="LSPosed API 102" />
-    <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/sa-yuyu/chromix?style=flat-square" alt="License" /></a>
+    <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/hhhy3/chromix-dsh-bridge?style=flat-square" alt="License" /></a>
   </p>
   <p>
     <a href="README.md">简体中文</a> · <strong>English</strong>
   </p>
   <p>
-    <a href="https://github.com/sa-yuyu/chromix/releases">Download APK</a> ·
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/releases">Download APK</a> ·
     <a href="#quick-start">Quick start</a> ·
     <a href="#chrome-compatibility">Chrome builds</a> ·
-    <a href="https://github.com/sa-yuyu/chromix/issues">Issues</a>
+    <a href="https://github.com/hhhy3/chromix-dsh-bridge/issues">Issues</a>
   </p>
 </div>
+
+> This is an independent branch of [sa-yuyu/chromix](https://github.com/sa-yuyu/chromix) that adds the dsh-go-browse-use browser bridge. Upstream copyright and the GPL-3.0 license remain unchanged.
 
 ## Features
 
@@ -30,11 +32,21 @@
 - **Privacy & Incognito Isolation**: Runs entirely locally with zero telemetry. Incognito mode is off by default and can be enabled per feature (ad blocking, userscripts, external downloader) without persisting incognito block counts or module logs.
 - **Backup & Restore**: Export userscripts, custom ad rules, and Chrome settings into a ZIP archive with previewable section-level merge or replace restore.
 
+## dsh-go browser bridge
+
+Chromix can act as a native “virtual browser extension” for [dsh-go-browse-use](https://github.com/YOUNG-FELIX/dsh-go-browse-use) inside Android Chrome, so no real Chrome extension support is needed:
+
+1. Open **dsh-go-browse-use** in dsh-go and turn on its **Browser bridge** panel (loopback `127.0.0.1:8790`).
+2. Chromix connects automatically. If the bridge has no paired instance yet it auto-pairs; otherwise enter the 6-digit pairing code under **Settings → chromix → Module settings → DSH browser bridge**.
+3. Use the existing dsh-go `browser` tool as usual (`tabs`, `text`, `snapshot`, `click`, `fill`, `eval`, `goto`, `shot`, `cookies`, `fetch`, and more).
+
+The Android Chrome client currently omits `history`, `bookmarks`, and `tab.group`; cookie values stay outside the model, screenshots are returned as saved file paths, and outbound results use the dsh-go-browse-use masking rules. Tokens live in Chrome's private settings and traffic stays on loopback.
+
 ## Quick start
 
 **Requirements**: Android 9+ (`arm64-v8a`), LSPosed (API 102), and Google Chrome Stable (`com.android.chrome`).
 
-1. Download and install an APK from [Releases](https://github.com/sa-yuyu/chromix/releases) (stable for daily use, pre-release for upcoming features).
+1. Download and install an APK from [Releases](https://github.com/hhhy3/chromix-dsh-bridge/releases) (stable for daily use, pre-release for upcoming features).
 2. Enable **chromix** in **LSPosed Manager** with scope limited to **Chrome** (`com.android.chrome`).
 3. Force-stop and reopen Chrome, then manage all features under **⋮ → Settings → chromix** (or tap the **site controls** left of the address bar / **⋮** menu for per-site toggles).
 
@@ -71,7 +83,7 @@ The following builds (`arm64-v8a`) have passed device verification:
 
 - **Missing entry or post-update issues**: Confirm your Chrome Stable build and LSPosed scope, then force-stop and reopen Chrome. You can also launch settings from **chromix app home → Module settings** (falls back to a built-in page if Chrome’s settings entry is unavailable).
 - **Logs & status**: Check **Hook status**, **Module log**, and **Network request log** (current process only) under **Module settings → Debugging**, or view script output via **Userscripts → ⋮ → Script log**.
-- **Filing an issue**: Export a report via **Module log → ⋮ → Export diagnostic report** (or tap **Copy report** on the Hook status page) and attach the timestamp and repro steps on [Issues](https://github.com/sa-yuyu/chromix/issues). Review script logs for private data before sharing.
+- **Filing an issue**: Export a report via **Module log → ⋮ → Export diagnostic report** (or tap **Copy report** on the Hook status page) and attach the timestamp and repro steps on [Issues](https://github.com/hhhy3/chromix-dsh-bridge/issues). Review script logs for private data before sharing.
 
 </details>
 

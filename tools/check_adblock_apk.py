@@ -13,10 +13,10 @@ SCRIPTS = (
     "userscripts/gm.js", "userscripts.js", "sandbox-safe.js", "sandbox-global.js", "script-port.js",
     "early-bootstrap.js", "url-pattern.js", "page-prim.js", "page-flush.js",
     "adblock/page.js", "adblock/cosmetic-runtime.js", "adblock/element-picker.js",
-    "adblock/scriptlet-bootstrap.js",
+    "adblock/scriptlet-bootstrap.js", "bridge/page.js",
 )
 LICENSES = ("adblock-mpl.txt", "brave-scriptlets-gpl.txt", "violentmonkey.txt",
-            "libxposed-service.txt", "sora-editor.txt", "re2j.txt")
+            "libxposed-service.txt", "sora-editor.txt", "re2j.txt", "dsh-go-browse-use.txt")
 NATIVE = ("lib/arm64-v8a/libchromix_filter.so", "lib/arm64-v8a/libchromix_devtools.so")
 
 

@@ -1,6 +1,7 @@
 package io.github.chromix;
 
 import io.github.chromix.script.ChromeFlag;
+import io.github.chromix.bridge.BridgeService;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.ui.ChromeUiHooks;
 import io.github.chromix.ui.ModuleStrings;
@@ -187,6 +188,19 @@ public final class ChromixModule extends XposedModule {
         } catch (Throwable failure) {
             HookStatus.unavailable(HookStatus.Group.SYSTEM, failure, false);
             error("UI_LIFECYCLE", failure);
+        }
+        try {
+            BridgeService bridge = new BridgeService(app, moduleLog);
+            bridge.start();
+        } catch (Throwable failure) {
+            // Bridge initialization is not a Chrome Hook failure. Do not attribute
+            // it to the Application.attach callback in HookStatus.
+            log("BRIDGE_INIT_FAILED type=" + failure.getClass().getName());
+            try {
+                moduleLog.failure(ModuleLog.Source.MODULE, "BRIDGE", "BRIDGE", "", failure);
+            } catch (Throwable ignored) {
+                // Diagnostic storage must not break host initialization.
+            }
         }
         if (BuildConfig.DEBUG) {
             new DebugSettingsReceiver(app, adblock, store);

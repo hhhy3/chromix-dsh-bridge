@@ -16,7 +16,7 @@ public final class ModuleSettingsLaunch {
     private static final String ACTION_CALLER_TOKEN = "io.github.chromix.SETTINGS_CALLER";
     static final Set<String> ALLOWED_ROUTES = Set.of(
             "module", "hooks", "module_log", "backups",
-            "chrome_settings", "script_settings", "scripts", "adblock");
+            "chrome_settings", "script_settings", "scripts", "adblock", "bridge");
 
     private ModuleSettingsLaunch() {}
 
