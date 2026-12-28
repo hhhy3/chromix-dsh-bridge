@@ -21,7 +21,7 @@
   </p>
 </div>
 
-> 本仓库是 [sa-yuyu/chromix](https://github.com/sa-yuyu/chromix) 的独立分支，在原有功能上集成了 dsh-go-browse-use 浏览器桥接。上游版权与 GPL-3.0 许可保持不变。
+> 本仓库是 [sa-yuyu/chromix](https://github.com/sa-yuyu/chromix) 的独立分支，在原有功能上集成了 dsh-go-browse-use 浏览器桥接。独立包名为 `io.github.hhhy3.chromix`，可与上游版本并存；上游版权与 GPL-3.0 许可保持不变。
 
 ## 核心特性
 

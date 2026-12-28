@@ -61,17 +61,17 @@ public final class HookStatusReportAndLaunchTest {
 
     @Test public void externalLaunchVerifiesCallerPackageAndRouteAllowlist() {
         assertEquals("module", ModuleSettingsLaunch.verifyRoute(
-                "io.github.sa_yuyu.chromix", "io.github.sa_yuyu.chromix", "module"));
+                "io.github.hhhy3.chromix", "io.github.hhhy3.chromix", "module"));
         assertEquals("hooks", ModuleSettingsLaunch.verifyRoute(
-                "io.github.sa_yuyu.chromix", "io.github.sa_yuyu.chromix", "hooks"));
+                "io.github.hhhy3.chromix", "io.github.hhhy3.chromix", "hooks"));
         assertNull(ModuleSettingsLaunch.verifyRoute(
-                "com.evil.spoof", "io.github.sa_yuyu.chromix", "module"));
+                "com.evil.spoof", "io.github.hhhy3.chromix", "module"));
         assertNull(ModuleSettingsLaunch.verifyRoute(
-                null, "io.github.sa_yuyu.chromix", "module"));
+                null, "io.github.hhhy3.chromix", "module"));
         assertNull(ModuleSettingsLaunch.verifyRoute(
-                "io.github.sa_yuyu.chromix", "io.github.sa_yuyu.chromix", "editor"));
+                "io.github.hhhy3.chromix", "io.github.hhhy3.chromix", "editor"));
         assertNull(ModuleSettingsLaunch.verifyRoute(
-                "io.github.sa_yuyu.chromix", "io.github.sa_yuyu.chromix", ""));
+                "io.github.hhhy3.chromix", "io.github.hhhy3.chromix", ""));
         assertEquals("module", ModuleSettingsLaunch.resolveRoute("unknown_route"));
         assertEquals("module", ModuleSettingsLaunch.resolveRoute(null));
         assertEquals("hooks", ModuleSettingsLaunch.resolveRoute("hooks"));

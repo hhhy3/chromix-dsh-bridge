@@ -11,7 +11,7 @@ android {
     useLibrary 'android.test.runner'
     useLibrary 'android.test.base'
     defaultConfig {
-        applicationId 'io.github.sa_yuyu.chromix'
+        applicationId 'io.github.hhhy3.chromix'
         minSdk 28
         targetSdk 35
         versionCode 159

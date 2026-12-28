@@ -74,6 +74,6 @@ def instrument(method):
     ensure_test_apk()
     selector = 'io.github.chromix.script.ScriptCookieCdpDeviceTest#'+method
     result = adb('shell','am','instrument','-w','-e','class',selector,
-                 'io.github.sa_yuyu.chromix.test/android.test.InstrumentationTestRunner')
+                 'io.github.hhhy3.chromix.test/android.test.InstrumentationTestRunner')
     if not re.search(r'OK \(1 tests?\)',result) or 'FAILURES' in result:
         raise Failure(method+' failed or did not run')

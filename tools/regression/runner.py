@@ -96,7 +96,7 @@ class Context:
         import device_adb
         try:
             self.adb = device_adb.discover_adb()
-            module = 'io.github.sa_yuyu.chromix'
+            module = 'io.github.hhhy3.chromix'
             def package(name):
                 apks = [s.removeprefix('package:') for s in adb('shell', 'pm', 'path', name).splitlines()]
                 if not apks:

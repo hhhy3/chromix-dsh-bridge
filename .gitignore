@@ -6,6 +6,8 @@ local.properties
 *.dex
 *.jks
 *.keystore
+*.b64
+chromix-release-password.txt
 __pycache__/
 artifacts/
 chrome-apks/

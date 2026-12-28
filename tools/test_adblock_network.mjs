@@ -181,7 +181,7 @@ let stage = 'preflight';
 try {
   const pid = adb('shell', 'pidof', chrome);
   report.traceCommit = process.env.CHROMIX_TRACE_COMMIT === '1';
-  for (const pkg of [chrome, 'io.github.sa_yuyu.chromix']) {
+  for (const pkg of [chrome, 'io.github.hhhy3.chromix']) {
     const info = adb('shell', 'dumpsys', 'package', pkg);
     report[pkg] = info.match(/versionName=([\d.]+)/)?.[1];
   }

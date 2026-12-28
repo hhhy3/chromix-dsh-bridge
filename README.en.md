@@ -21,7 +21,7 @@
   </p>
 </div>
 
-> This is an independent branch of [sa-yuyu/chromix](https://github.com/sa-yuyu/chromix) that adds the dsh-go-browse-use browser bridge. Upstream copyright and the GPL-3.0 license remain unchanged.
+> This is an independent branch of [sa-yuyu/chromix](https://github.com/sa-yuyu/chromix) that adds the dsh-go-browse-use browser bridge. Its application ID is `io.github.hhhy3.chromix`, so it can coexist with the upstream build; upstream copyright and the GPL-3.0 license remain unchanged.
 
 ## Features
 

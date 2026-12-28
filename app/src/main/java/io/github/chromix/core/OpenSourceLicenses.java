@@ -8,8 +8,8 @@ import java.util.List;
 
 /** Third-party open-source components bundled or referenced by chromix. */
 public final class OpenSourceLicenses {
-    public static final String REPO_URL = "https://github.com/sa-yuyu/chromix";
-    public static final String RELEASES_URL = "https://github.com/sa-yuyu/chromix/releases";
+    public static final String REPO_URL = "https://github.com/hhhy3/chromix-dsh-bridge";
+    public static final String RELEASES_URL = "https://github.com/hhhy3/chromix-dsh-bridge/releases";
 
     public record Entry(String name, String author, String license, int description, String url, String assetFile) {
         public String author(Resources strings) {

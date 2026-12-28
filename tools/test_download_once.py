@@ -79,7 +79,7 @@ def drive(name, step):
     result = subprocess.check_output([
         WRAPPER, 'shell', 'am', 'instrument', '-w', '-e', 'file', name, '-e', 'step', step,
         '-e', 'class', 'io.github.chromix.ui.DownloadDriver#drive',
-        'io.github.sa_yuyu.chromix.test/android.test.InstrumentationTestRunner'
+        'io.github.hhhy3.chromix.test/android.test.InstrumentationTestRunner'
     ], text=True, timeout=50)
     if 'OK (1 test)' not in result.splitlines():
         raise RuntimeError(f'Download UI failed at {step}')

@@ -12,7 +12,7 @@ def test_store(ctx):
     ensure_test_apk()
     selector = 'io.github.chromix.script.ScriptStoreIsolationDeviceTest#testIndependentStoresAndNativeDiagnostics'
     result = adb('shell','am','instrument','-w','-e','class',selector,
-                 'io.github.sa_yuyu.chromix.test/android.test.InstrumentationTestRunner')
+                 'io.github.hhhy3.chromix.test/android.test.InstrumentationTestRunner')
     if not re.search(r'OK \(1 tests?\)', result) or 'FAILURES' in result:
         raise Failure('Android store checks failed or did not run')
     for key in ('matching','backup'):

@@ -157,7 +157,7 @@ def ensure_test_apk():
         raise FileNotFoundError(f"Missing test APK: {TEST_APK} (build with :app:assembleDebugAndroidTest)")
     want = hashlib.sha256(TEST_APK.read_bytes()).hexdigest()
     try:
-        out = adb("shell", "pm", "path", "io.github.sa_yuyu.chromix.test")
+        out = adb("shell", "pm", "path", "io.github.hhhy3.chromix.test")
         apk = out.splitlines()[0].removeprefix("package:").strip() if out else ""
     except subprocess.CalledProcessError:
         apk = ""
@@ -168,7 +168,7 @@ def ensure_test_apk():
         if got[0] == want:
             return apk
     adb("install", "-r", str(TEST_APK))
-    out = adb("shell", "pm", "path", "io.github.sa_yuyu.chromix.test")
+    out = adb("shell", "pm", "path", "io.github.hhhy3.chromix.test")
     return out.splitlines()[0].removeprefix("package:").strip()
 
 
