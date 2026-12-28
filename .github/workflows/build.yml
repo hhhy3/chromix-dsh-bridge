@@ -352,4 +352,6 @@ jobs:
           make_latest: ${{ needs.android-build.outputs.release_mode == 'release' && 'true' || 'false' }}
           generate_release_notes: true
           body: ${{ steps.notes.outputs.body }}
-          files: release-dist/*
+          files: |
+            release-dist/**/*.apk
+            release-dist/**/SHA256SUMS.txt
