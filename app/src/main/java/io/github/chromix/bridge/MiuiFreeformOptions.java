@@ -4,7 +4,6 @@ package io.github.chromix.bridge;
 import android.app.ActivityOptions;
 import android.content.Context;
 import android.graphics.Rect;
-import android.os.Bundle;
 
 import java.lang.reflect.Method;
 
@@ -75,14 +74,6 @@ public final class MiuiFreeformOptions {
             }
             Object result = method.invoke(null, args);
             if (result instanceof ActivityOptions) return (ActivityOptions) result;
-            if (result instanceof Bundle) {
-                try {
-                    Method fromBundle = ActivityOptions.class.getDeclaredMethod("fromBundle", Bundle.class);
-                    fromBundle.setAccessible(true);
-                    Object converted = fromBundle.invoke(null, result);
-                    if (converted instanceof ActivityOptions) return (ActivityOptions) converted;
-                } catch (Throwable ignored) { }
-            }
         } catch (Throwable ignored) { }
         return null;
     }
