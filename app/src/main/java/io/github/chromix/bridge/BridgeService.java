@@ -3,6 +3,7 @@ package io.github.chromix.bridge;
 
 import android.content.Context;
 
+import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ModuleLog;
 
 import org.json.JSONObject;
@@ -308,7 +309,9 @@ public final class BridgeService {
                     }
                 }
                 if (message.length() > 4000) message = message.substring(0, 4000) + "…";
+                String code = errorCode(failure);
                 response = new JSONObject().put("id", id).put("ok", false).put("error", message);
+                if (code != null) response.put("code", code);
             }
             recent.put(id, compactResponse(response));
         }
@@ -445,5 +448,23 @@ public final class BridgeService {
     private static String safeMessage(Throwable failure) {
         String message = failure == null ? "" : failure.getMessage();
         return message == null || message.isEmpty() ? String.valueOf(failure) : message;
+    }
+
+    /**
+     * Classifies command failures that occur before any page action, so the
+     * browser plugin can retry them without matching localized error text.
+     */
+    private static String errorCode(Throwable failure) {
+        Throwable cursor = failure;
+        for (int depth = 0; cursor != null && depth < 8; depth++, cursor = cursor.getCause()) {
+            if (cursor instanceof BridgeCommandException) {
+                String code = ((BridgeCommandException) cursor).code;
+                if (code != null) return code;
+            }
+            if (cursor instanceof CdpErrors.ServiceUnavailableException) {
+                return "LOCAL_SCRIPT_SERVICE_UNAVAILABLE";
+            }
+        }
+        return null;
     }
 }

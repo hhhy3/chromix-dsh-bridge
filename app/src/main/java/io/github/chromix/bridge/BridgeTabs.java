@@ -49,7 +49,7 @@ final class BridgeTabs {
         Activity activity = ChromeUiHooks.lastTabbedActivity();
         if (activity == null) activity = ChromeUiHooks.lastResumedActivity();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-            throw new BridgeCommandException("Chrome 没有可用的前台窗口");
+            throw new BridgeCommandException("Chrome 没有可用的前台窗口", "NO_FOREGROUND_WINDOW");
         }
         return activity;
     }
@@ -165,12 +165,12 @@ final class BridgeTabs {
 
     static int activeId() throws BridgeCommandException {
         for (Tab tab : enumerate(activity(), false)) if (tab.active) return tab.id;
-        throw new BridgeCommandException("Chrome 没有活动标签页");
+        throw new BridgeCommandException("Chrome 没有活动标签页", "NO_ACTIVE_TAB");
     }
 
     static Tab active() throws BridgeCommandException {
         for (Tab tab : enumerate(activity(), false)) if (tab.active) return withDetails(tab);
-        throw new BridgeCommandException("Chrome 没有活动标签页");
+        throw new BridgeCommandException("Chrome 没有活动标签页", "NO_ACTIVE_TAB");
     }
 
     private static Tab withDetails(Tab tab) {
@@ -240,7 +240,7 @@ final class BridgeTabs {
 
     static Tab pickAgent(int preferId, Map<Integer, CdpClient.Target> targets) throws BridgeCommandException {
         List<Tab> tabs = enumerate(activity(), false);
-        if (tabs.isEmpty()) throw new BridgeCommandException("没有可用的标签页");
+        if (tabs.isEmpty()) throw new BridgeCommandException("没有可用的标签页", "NO_TABS");
         if (preferId > 0) {
             for (Tab tab : tabs) if (tab.id == preferId) return withDetails(tab);
         }
