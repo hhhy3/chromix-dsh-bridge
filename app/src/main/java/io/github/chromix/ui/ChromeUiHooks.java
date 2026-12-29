@@ -33,6 +33,7 @@ public final class ChromeUiHooks {
     private static final String CATEGORY_KEY = "chrome_probe_module";
     private static volatile java.lang.ref.WeakReference<Activity> lastResumed = new java.lang.ref.WeakReference<>(null);
     private static volatile java.lang.ref.WeakReference<Activity> lastTabbed = new java.lang.ref.WeakReference<>(null);
+    private static volatile java.lang.ref.WeakReference<Activity> resumedNow = new java.lang.ref.WeakReference<>(null);
     private ChromeUiHooks() {}
 
     public static Activity lastResumedActivity() {
@@ -43,6 +44,12 @@ public final class ChromeUiHooks {
     public static Activity lastTabbedActivity() {
         Activity activity = lastTabbed.get();
         return activity == null || activity.isFinishing() || activity.isDestroyed() ? null : activity;
+    }
+
+    /** True only while a Chrome Activity is actually in the resumed state. */
+    public static boolean hasForegroundActivity() {
+        Activity activity = resumedNow.get();
+        return activity != null && !activity.isFinishing() && !activity.isDestroyed();
     }
 
     public static Application.ActivityLifecycleCallbacks installLifecycle(NativeScriptUi ui, ScriptEngine engine, AdBlockService adblock) {
@@ -56,6 +63,7 @@ public final class ChromeUiHooks {
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
                 lastResumed = new java.lang.ref.WeakReference<>(a);
+                resumedNow = new java.lang.ref.WeakReference<>(a);
                 if (a.getClass().getName().endsWith("ChromeTabbedActivity")) {
                     lastTabbed = new java.lang.ref.WeakReference<>(a);
                 }
@@ -68,6 +76,13 @@ public final class ChromeUiHooks {
                 safely(() -> ui.consumeExternalLaunch(a));
             }
             public void onActivityPaused(Activity a) {
+                if (resumedNow.get() == a) {
+                    resumedNow = new java.lang.ref.WeakReference<>(null);
+                }
+                try {
+                    io.github.chromix.bridge.BridgeService bridge = io.github.chromix.bridge.BridgeService.current();
+                    if (bridge != null) bridge.wakeUp();
+                } catch (Throwable ignored) { }
                 safely(() -> NtpShortcutsPolicy.paused(a));
                 safely(() -> ChromeSearchEngineHooks.onActivityPaused(a));
             }

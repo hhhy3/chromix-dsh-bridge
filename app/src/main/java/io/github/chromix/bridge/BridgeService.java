@@ -5,6 +5,7 @@ import android.content.Context;
 
 import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ModuleLog;
+import io.github.chromix.ui.ChromeUiHooks;
 
 import org.json.JSONObject;
 
@@ -382,11 +383,12 @@ public final class BridgeService {
     }
 
     private String pollPath() {
+        String foreground = ChromeUiHooks.hasForegroundActivity() ? "1" : "0";
         try {
             return "/poll?sid=" + URLEncoder.encode(config.sid(), "UTF-8")
-                    + "&v=" + EXTENSION_VERSION + "&n=Chromix";
+                    + "&v=" + EXTENSION_VERSION + "&n=Chromix&fg=" + foreground;
         } catch (java.io.UnsupportedEncodingException impossible) {
-            return "/poll?sid=" + config.sid() + "&v=" + EXTENSION_VERSION + "&n=Chromix";
+            return "/poll?sid=" + config.sid() + "&v=" + EXTENSION_VERSION + "&n=Chromix&fg=" + foreground;
         }
     }
 
