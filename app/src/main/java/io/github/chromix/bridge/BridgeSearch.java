@@ -27,7 +27,7 @@ final class BridgeSearch {
         int max = Math.max(1, Math.min(args.optInt("max", 30), 200));
         File database = profileFile(context, "History");
         if (database == null) throw new BridgeCommandException("找不到 Chrome 历史记录数据库"
-                + "（" + context.getDir("app_chrome", Context.MODE_PRIVATE).getAbsolutePath() + "）");
+                + "（" + profileRoot(context).getAbsolutePath() + "）");
         SQLiteDatabase db = null;
         Cursor cursor = null;
         try {
@@ -64,7 +64,7 @@ final class BridgeSearch {
         int max = Math.max(1, Math.min(args.optInt("max", 30), 100));
         File bookmarks = profileFile(context, "Bookmarks");
         if (bookmarks == null) throw new BridgeCommandException("找不到 Chrome 书签文件"
-                + "（" + context.getDir("app_chrome", Context.MODE_PRIVATE).getAbsolutePath() + "）");
+                + "（" + profileRoot(context).getAbsolutePath() + "）");
         try {
             JSONObject root = new JSONObject(readUtf8(bookmarks));
             JSONObject roots = root.optJSONObject("roots");
@@ -115,7 +115,7 @@ final class BridgeSearch {
     }
 
     private static File profileFile(Context context, String name) {
-        File base = context.getDir("app_chrome", Context.MODE_PRIVATE);
+        File base = profileRoot(context);
         if (base == null) return null;
         File direct = new File(new File(base, "Default"), name);
         if (direct.isFile()) return direct;
@@ -125,6 +125,13 @@ final class BridgeSearch {
             if (candidate.isFile()) return candidate;
         }
         return null;
+    }
+
+    private static File profileRoot(Context context) {
+        File data = new File(context.getDataDir(), "app_chrome");
+        if (data.isDirectory()) return data;
+        // Context.getDir prepends "app_": getDir("chrome") == <dataDir>/app_chrome.
+        return context.getDir("chrome", Context.MODE_PRIVATE);
     }
 
     private static String readUtf8(File file) throws Exception {
