@@ -13,7 +13,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 /** Read-only Chrome history and bookmarks lookups for the bridge. */
@@ -89,48 +88,10 @@ final class BridgeSearch {
     }
 
     private static JSONObject searchBookmarkFile(File bookmarks, String query, int max) throws Exception {
-        JSONObject root = new JSONObject(readUtf8(bookmarks));
-        JSONObject roots = root.optJSONObject("roots");
-        if (roots == null) throw new BridgeCommandException("书签文件没有 roots：" + bookmarks.getName());
-        List<JSONObject> all = new ArrayList<>();
-        java.util.Iterator<String> keys = roots.keys();
-        while (keys.hasNext()) collectBookmarks(roots.opt(keys.next()), all);
-        if (!query.isEmpty()) {
-            String needle = query.toLowerCase(java.util.Locale.ROOT);
-            all.removeIf(item -> !item.optString("title").toLowerCase(java.util.Locale.ROOT).contains(needle)
-                    && !item.optString("url").toLowerCase(java.util.Locale.ROOT).contains(needle));
-        }
-        all.sort(Comparator.comparingLong((JSONObject item) -> item.optLong("_added", 0)).reversed());
-        JSONArray items = new JSONArray();
-        for (int i = 0; i < all.size() && i < max; i++) {
-            JSONObject item = all.get(i);
-            item.remove("_added");
-            items.put(item);
-        }
-        BridgeDiag.info("bookmarks.search path=" + bookmarks.getAbsolutePath() + " count=" + items.length());
-        return new JSONObject().put("count", items.length()).put("items", items);
-    }
-
-    private static void collectBookmarks(Object nodeValue, List<JSONObject> out) {
-        if (!(nodeValue instanceof JSONObject)) return;
-        JSONObject node = (JSONObject) nodeValue;
-        if ("url".equals(node.optString("type"))) {
-            JSONObject item = new JSONObject();
-            try {
-                item.put("id", node.optString("id", ""));
-                item.put("title", node.optString("name", ""));
-                item.put("url", node.optString("url", ""));
-                item.put("_added", parseLong(node.optString("date_added", "0")));
-            } catch (Exception ignored) { }
-            out.add(item);
-            return;
-        }
-        JSONArray children = node.optJSONArray("children");
-        if (children != null) for (int i = 0; i < children.length(); i++) collectBookmarks(children.opt(i), out);
-    }
-
-    private static long parseLong(String value) {
-        try { return Long.parseLong(value); } catch (NumberFormatException ignored) { return 0; }
+        JSONObject result = BridgeBookmarks.search(readUtf8(bookmarks), query, max);
+        BridgeDiag.info("bookmarks.search path=" + bookmarks.getAbsolutePath()
+                + " count=" + result.optInt("count"));
+        return result;
     }
 
     private static File profileFile(Context context, String name) {

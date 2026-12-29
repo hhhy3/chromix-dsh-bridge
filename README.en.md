@@ -40,7 +40,7 @@ Chromix can act as a native “virtual browser extension” for [dsh-go-browse-u
 2. Chromix connects automatically. If the bridge has no paired instance yet it auto-pairs; otherwise enter the 6-digit pairing code under **Settings → chromix → Module settings → DSH browser bridge**.
 3. Use the existing dsh-go `browser` tool as usual (`tabs`, `text`, `snapshot`, `click`, `fill`, `eval`, `goto`, `shot`, `cookies`, `fetch`, and more).
 
-The Android Chrome client currently omits `history`, `bookmarks`, and `tab.group`; cookie values stay outside the model, screenshots are returned as saved file paths, and outbound results use the dsh-go-browse-use masking rules. Tokens live in Chrome's private settings and traffic stays on loopback.
+`history.search` and `bookmarks.search` are supported as read-only lookups: the former reads Chrome's local history database, the latter reads the newer `AccountBookmarks` file (falling back to `Bookmarks` on older builds). `tab.group` remains unavailable because Android Chrome has no tab-group API; cookie values stay outside the model, screenshots are returned as saved file paths, and outbound results use the dsh-go-browse-use masking rules. Tokens live in Chrome's private settings and traffic stays on loopback.
 
 ## Quick start
 
