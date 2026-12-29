@@ -27,6 +27,7 @@ final class ScriptBackupReader {
         int customRuleCount;
         int disabledSiteCount;
         ChromeBackup chrome;
+        SearchEngineBackup searchEngines;
         long exportedAt;
         String moduleVersion = "";
     }
@@ -64,6 +65,7 @@ final class ScriptBackupReader {
                 backup.disabledSiteCount = sites == null ? 0 : sites.length();
             }
             case CHROME -> backup.chrome = ChromeBackup.parse(data);
+            case SEARCH_ENGINES -> backup.searchEngines = SearchEngineBackup.parse(data);
         }
     }
 

@@ -20,9 +20,11 @@ import io.github.chromix.host.SplitStartup;
 import io.github.chromix.host.NativeDevToolsBridge;
 import io.github.chromix.host.StartupScriptNavigation;
 import io.github.chromix.host.StartupNewTab;
+import io.github.chromix.host.ChromeCommandLineFeatures;
 import io.github.chromix.host.NtpGrid;
 import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.host.PlusHomepage;
+import io.github.chromix.host.SearchEnginePolicy;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.core.ModuleLogStore;
@@ -90,7 +92,8 @@ public final class ChromixModule extends XposedModule {
                         Context context = (Context) hook.args[0];
                         if (!ChromixPolicy.isBrowser(context.getPackageName())) return;
                         store = new ScriptStore(context);
-                        NtpGrid.prepare(context, store);
+                        SearchEnginePolicy.applyPendingWebDataReset(context, store);
+                        ChromeCommandLineFeatures.prepare(context, store);
                     }
 
                     @Override protected void afterCall(HookInstaller.Call hook) {
@@ -269,6 +272,7 @@ public final class ChromixModule extends XposedModule {
                         if (contents != null) {
                             startupReload.pageChanged(contents, hook.args[0]);
                             ChromeNetworkPolicy.syncIfPending(store);
+                            SearchEnginePolicy.finalizePendingResetIfNeeded();
                             ScriptEngine engine = engine(contents);
                             if (engine != null) engine.primaryPage(contents, hook.args[0]);
                         }
@@ -330,6 +334,10 @@ public final class ChromixModule extends XposedModule {
             resolvedStep("STARTUP_READY", startupReload::onHostReady);
             resolvedStep("PLUS_HOMEPAGE", () -> PlusHomepage.sync(store));
             resolvedStep("NTP_GRID", () -> NtpGrid.install(loader));
+            resolvedStep("SEARCH_ENGINES", () -> {
+                SearchEnginePolicy.install(store, loader);
+                SearchEnginePolicy.finalizePendingResetIfNeeded();
+            });
             resolvedStep("NTP_SHORTCUTS", () -> NtpShortcutsPolicy.sync(store));
             resolvedStep("NETWORK_POLICY", () -> ChromeNetworkPolicy.installAndSync(loader, store, moduleLog));
             android.app.Activity resumed = ChromeUiHooks.lastResumedActivity();
@@ -401,7 +409,8 @@ public final class ChromixModule extends XposedModule {
         // Page callbacks may be incognito. Never feed storage errors back into the same writer.
         switch (stage) {
             case "ATTACH", "HOOK_INSTALL", "HOOK_ROLLBACK", "UI_LIFECYCLE", "UI_INSTALL",
-                    "STARTUP_READY", "NETWORK_POLICY", "NTP_GRID", "NTP_SHORTCUTS", "PLUS_HOMEPAGE" ->
+                    "STARTUP_READY", "NETWORK_POLICY", "NTP_GRID", "NTP_SHORTCUTS", "PLUS_HOMEPAGE",
+                    "SEARCH_ENGINES" ->
                     moduleLog.failure(ModuleLog.Source.MODULE, stage, stage, "", failure);
         }
         HookInstaller.error(failure);

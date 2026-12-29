@@ -1,0 +1,1191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.chromix.ui;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.graphics.Bitmap;
+import android.graphics.drawable.Drawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import io.github.chromix.R;
+import io.github.chromix.host.ChromeHostResolver;
+import io.github.chromix.host.HookInstaller;
+import io.github.chromix.host.HookStatus;
+import io.github.chromix.host.SearchEnginePolicy;
+import io.github.chromix.host.SearchEnginePolicy.Engine;
+import io.github.chromix.script.ChromeFlag;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
+
+/** Replaces Chrome's Omnibox Fusebox '+' with the active search-engine icon + compact M3 dropdown switcher. */
+final class ChromeSearchEngineHooks {
+    private static final String BAR_ID = "omnibox_engine_bar";
+    private static final String ENTER_ID = "omnibox_engine_enter";
+
+    private static volatile boolean installed;
+    private static boolean updatingStatus;
+    private static final ThreadLocal<Boolean> suppressFusebox = new ThreadLocal<>();
+    private static final WeakHashMap<Object, SessionHolder> sessionsByMediator = new WeakHashMap<>();
+    private static final WeakHashMap<Activity, WeakReference<Object>> statusByActivity = new WeakHashMap<>();
+    private static final WeakHashMap<Object, Object> mediatorCoordinator = new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> a11yOverridden = new WeakHashMap<>();
+
+    private static Method statusMedUpdateRef;
+
+    private ChromeSearchEngineHooks() {}
+
+    static boolean isInstalled() { return installed; }
+
+    static void onActivityPaused(Activity activity) {
+        if (activity == null) return;
+        for (SessionHolder holder : new ArrayList<>(sessionsByMediator.values())) {
+            if (holder.owns(activity)) holder.onActivityPaused();
+        }
+    }
+
+    static void onActivityDestroyed(Activity activity) {
+        if (activity == null) return;
+        statusByActivity.remove(activity);
+        Iterator<Map.Entry<Object, SessionHolder>> it = sessionsByMediator.entrySet().iterator();
+        while (it.hasNext()) {
+            SessionHolder holder = it.next().getValue();
+            if (holder.owns(activity)) {
+                holder.destroy();
+                it.remove();
+            }
+        }
+    }
+
+    static void refreshActiveStatusIcons() {
+        Method update = statusMedUpdateRef;
+        if (update == null || Looper.myLooper() != Looper.getMainLooper()) return;
+        for (WeakReference<Object> ref : new ArrayList<>(statusByActivity.values())) {
+            Object statusMed = ref.get();
+            if (statusMed == null) continue;
+            try {
+                update.invoke(statusMed, 0);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    static void install(NativeScriptUi ui) {
+        if (installed) return;
+        if (!ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
+                || !ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR)) {
+            HookStatus.disabled(BAR_ID);
+            HookStatus.disabled(ENTER_ID);
+            return;
+        }
+        if (!SearchEnginePolicy.isActive()) {
+            HookStatus.disabled(BAR_ID);
+            HookStatus.disabled(ENTER_ID);
+            return;
+        }
+        try {
+            Method coordEnter = ChromeHostResolver.require("omnibox_coord_enter");
+            Field coordMediator = ChromeHostResolver.requireField("omnibox_coord_mediator");
+            Field medInput = ChromeHostResolver.requireField("omnibox_med_input");
+            Field medController = ChromeHostResolver.requireField("omnibox_med_controller");
+            Field medContext = ChromeHostResolver.requireField("omnibox_med_context");
+            Field medProvider = ChromeHostResolver.requireField("omnibox_med_provider");
+            Field medTextProvider = ChromeHostResolver.requireField("omnibox_med_text_provider");
+            Field medResult = ChromeHostResolver.requireField("omnibox_result");
+            Field medLastText = ChromeHostResolver.requireField("omnibox_last_text");
+            Field providerProfile = ChromeHostResolver.requireField("omnibox_provider_profile");
+            Field providerContents = ChromeHostResolver.requireField("omnibox_provider_contents");
+            Field resultMatches = ChromeHostResolver.requireField("omnibox_matches");
+            Field matchKeyword = ChromeHostResolver.requireField("omnibox_match_keyword");
+            Field siteKeyword = ChromeHostResolver.requireField("omnibox_site_keyword");
+            Field inputCurrentUrl = ChromeHostResolver.requireField("omnibox_input_current_url");
+            Field inputZeroSuggest = ChromeHostResolver.requireField("omnibox_input_zero_suggest");
+            Field controllerNativePtr = ChromeHostResolver.requireField("omnibox_controller_native_ptr");
+            Method textGet = ChromeHostResolver.require("omnibox_text_get");
+            Method medBegin = ChromeHostResolver.require("omnibox_med_begin");
+            Method inputGetSite = ChromeHostResolver.require("omnibox_input_get_site");
+            Method inputSetSite = ChromeHostResolver.require("omnibox_input_set_site");
+            Method inputUserText = ChromeHostResolver.require("omnibox_input_user_text");
+            Method inputPageClass = ChromeHostResolver.require("omnibox_input_page_class");
+            Method inputSessionMode = ChromeHostResolver.require("omnibox_input_session_mode");
+            Method sessionModeFn = ChromeHostResolver.require("omnibox_session_mode_fn");
+            Method controllerStart = ChromeHostResolver.require("omnibox_controller_start");
+            Method syncJni = ChromeHostResolver.require("omnibox_controller_sync_jni");
+            Method medStripKeyword = ChromeHostResolver.has("omnibox_med_strip_keyword")
+                    ? ChromeHostResolver.require("omnibox_med_strip_keyword") : null;
+
+            Method fuseboxEnabled = ChromeHostResolver.require("status_fusebox_enabled");
+            Method statusMedUpdate = ChromeHostResolver.require("status_med_update");
+            Method statusMedSearchIcon = ChromeHostResolver.require("status_med_search_icon");
+            Method statusMedSetClick = ChromeHostResolver.require("status_med_set_click");
+            Method statusMedVisibility = ChromeHostResolver.require("status_med_visibility");
+            Field statusMedModel = ChromeHostResolver.requireField("status_med_model");
+            Field statusMedContext = ChromeHostResolver.requireField("status_med_context");
+            Field statusMedUrlFocus = ChromeHostResolver.requireField("status_med_url_focus");
+            Field statusMedDefaultIcon = ChromeHostResolver.requireField("status_med_default_icon");
+            Field statusMedSiteIcon = ChromeHostResolver.requireField("status_med_site_icon");
+            Field statusMedFuseboxClick = ChromeHostResolver.requireField("status_med_fusebox_click");
+            Field statusViewIconImage = ChromeHostResolver.requireField("status_view_icon_image");
+            Field statusMedSession = ChromeHostResolver.requireField("status_med_session");
+            Field statusSessionInput = ChromeHostResolver.requireField("status_session_input");
+            Constructor<?> iconDrawableCtor = ChromeHostResolver.requireConstructor("status_icon_drawable_ctor");
+            Constructor<?> iconBitmapCtor = ChromeHostResolver.requireConstructor("status_icon_bitmap_ctor");
+            Field iconBitmapField = ChromeHostResolver.requireField("status_icon_bitmap_field");
+            Field iconDrawableField = ChromeHostResolver.requireField("status_icon_drawable_field");
+            Field iconTintField = ChromeHostResolver.requireField("status_icon_tint_field");
+            Object clickKey = ChromeHostResolver.requireField("status_prop_click_key").get(null);
+            Object iconKey = ChromeHostResolver.requireField("status_prop_icon_key").get(null);
+            Method modelGet = ChromeHostResolver.require("status_model_get");
+            Method modelSet = ChromeHostResolver.require("menu_set");
+            Method binderBind = ChromeHostResolver.require("status_binder_bind");
+
+            statusMedUpdateRef = statusMedUpdate;
+            Handler main = new Handler(Looper.getMainLooper());
+            StatusBridge bridge = new StatusBridge(
+                    ui, statusMedUpdate, statusMedSetClick, statusMedVisibility,
+                    statusMedModel, statusMedContext, statusMedUrlFocus,
+                    statusMedDefaultIcon, statusMedSiteIcon, statusMedFuseboxClick,
+                    statusMedSession, statusSessionInput,
+                    iconDrawableCtor, iconBitmapCtor, iconBitmapField, iconDrawableField, iconTintField,
+                    clickKey, iconKey, modelGet, modelSet);
+
+            // Track coordinator -> mediator eagerly so direct-search works on first tap.
+            for (var ctor : coordEnter.getDeclaringClass().getDeclaredConstructors()) {
+                ctor.setAccessible(true);
+                HookInstaller.method(ctor, new HookInstaller.Callback(BAR_ID) {
+                    @Override protected void afterCall(HookInstaller.Call call) {
+                        if (call.hasThrowable()) return;
+                        try {
+                            Object coord = call.thisObject;
+                            Object med = coordMediator.get(coord);
+                            if (med != null) {
+                                mediatorCoordinator.put(med, coord);
+                                SessionHolder holder = sessionsByMediator.get(med);
+                                if (holder != null) holder.bindCoordinator(coord, med);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                });
+            }
+
+            // Hook A: Suppress Chrome 159 Fusebox '+' gate only inside focused StatusMediator.l(I), keeping NTP '+'.
+            HookInstaller.method(fuseboxEnabled, new HookInstaller.Callback(BAR_ID) {
+                @Override protected void beforeCall(HookInstaller.Call call) {
+                    if (Boolean.TRUE.equals(suppressFusebox.get()) && switcherEnabled(ui)) {
+                        call.setResult(false);
+                    }
+                }
+            });
+
+            // Hook B: Replace leading status icon when Omnibox is focused, wiring dropdown click.
+            HookInstaller.method(statusMedUpdate, new HookInstaller.Callback(BAR_ID) {
+                @Override protected void beforeCall(HookInstaller.Call call) {
+                    if (Looper.myLooper() != Looper.getMainLooper()
+                            || updatingStatus || !switcherEnabled(ui)) return;
+                    try {
+                        if (statusMedUrlFocus.getBoolean(call.thisObject)) {
+                            Boolean prev = suppressFusebox.get();
+                            suppressFusebox.set(Boolean.TRUE);
+                            call.cleanup = () -> {
+                                if (prev == null) suppressFusebox.remove();
+                                else suppressFusebox.set(prev);
+                            };
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
+                @Override protected void afterCall(HookInstaller.Call call) {
+                    if (call.hasThrowable() || updatingStatus
+                            || Looper.myLooper() != Looper.getMainLooper()) return;
+                    bridge.onStatusUpdated(call.thisObject);
+                }
+            });
+            HookInstaller.method(statusMedSearchIcon, new HookInstaller.Callback(BAR_ID) {
+                @Override protected void afterCall(HookInstaller.Call call) {
+                    if (call.hasThrowable() || updatingStatus
+                            || Looper.myLooper() != Looper.getMainLooper()) return;
+                    bridge.onStatusUpdated(call.thisObject);
+                }
+            });
+
+            // Hook C: Ensure StatusView accessibility & clickable=true, focusable=false for SwitcherClickListener.
+            HookInstaller.method(binderBind, new HookInstaller.Callback(BAR_ID) {
+                @Override protected void afterCall(HookInstaller.Call call) {
+                    if (call.hasThrowable() || call.args.length < 3
+                            || (call.args[2] != clickKey && call.args[2] != iconKey)) return;
+                    if (!(call.args[1] instanceof View statusView)) return;
+                    try {
+                        Object listener = modelGet.invoke(call.args[0], clickKey);
+                        if (listener instanceof SwitcherClickListener) {
+                            a11yOverridden.put(statusView, Boolean.TRUE);
+                            statusView.setContentDescription(
+                                    ModuleStrings.string(statusView.getContext(), R.string.switch_search_engine));
+                            statusView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                            statusView.setClickable(true);
+                            statusView.setFocusable(false);
+                            statusView.setLongClickable(false);
+                            Object iconView = statusViewIconImage.get(statusView);
+                            if (iconView instanceof View v) {
+                                v.setContentDescription(null);
+                                v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                            }
+                        } else if (Boolean.TRUE.equals(a11yOverridden.remove(statusView))) {
+                            statusView.setContentDescription(null);
+                            statusView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                            Object iconView = statusViewIconImage.get(statusView);
+                            if (iconView instanceof View v) {
+                                v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            });
+
+            // Hook D: Track Omnibox focus sessions and trigger immediate StatusView icon refresh.
+            HookInstaller.method(medBegin, new HookInstaller.Callback(BAR_ID) {
+                @Override protected void afterCall(HookInstaller.Call call) {
+                    if (call.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return;
+                    Object med = call.thisObject;
+                    Object input = call.args[0];
+                    if (input != null) {
+                        SessionHolder holder = sessionsByMediator.get(med);
+                        if (holder == null) {
+                            Activity activity = findActivity(safeContext(medContext, med));
+                            if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                                holder = new SessionHolder(ui, activity,
+                                        coordEnter, medController, medProvider, medTextProvider,
+                                        medResult, medLastText, resultMatches, matchKeyword,
+                                        providerProfile, providerContents, textGet, inputGetSite,
+                                        inputSetSite, inputUserText, inputPageClass, inputSessionMode,
+                                        inputCurrentUrl, inputZeroSuggest, sessionModeFn,
+                                        controllerNativePtr, controllerStart, syncJni, main, statusMedUpdate);
+                                sessionsByMediator.put(med, holder);
+                            }
+                        }
+                        if (holder != null) {
+                            Object coord = mediatorCoordinator.get(med);
+                            if (coord != null) holder.bindCoordinator(coord, med);
+                            holder.onSessionChanged(med, input);
+                        }
+                    } else {
+                        SessionHolder holder = sessionsByMediator.get(med);
+                        if (holder != null) holder.onSessionChanged(med, null);
+                    }
+                }
+            });
+
+            // Hook E: Fast-Enter race fallback for native site-search keyword or temporary engine.
+            HookInstaller.method(coordEnter, new HookInstaller.Callback(ENTER_ID) {
+                @Override protected void beforeCall(HookInstaller.Call call) {
+                    if (Looper.myLooper() != Looper.getMainLooper()) return;
+                    if (!switcherEnabled(ui)) return;
+                    try {
+                        Object coord = call.thisObject;
+                        Object mediator = coordMediator.get(coord);
+                        SessionHolder holder = null;
+                        if (mediator != null) {
+                            mediatorCoordinator.put(mediator, coord);
+                            holder = sessionsByMediator.get(mediator);
+                            if (holder != null) holder.bindCoordinator(coord, mediator);
+                        }
+                        if (mediator == null) return;
+                        Object input = medInput.get(mediator);
+                        if (input == null) return;
+                        Object siteData = inputGetSite.invoke(input);
+                        String kw;
+                        boolean fromTemp;
+                        if (siteData != null) {
+                            kw = (String) siteKeyword.get(siteData);
+                            fromTemp = false;
+                        } else if (holder != null && !holder.tempKeyword().isEmpty()) {
+                            kw = holder.tempKeyword();
+                            fromTemp = true;
+                        } else {
+                            return;
+                        }
+                        if (kw == null || kw.isEmpty()) return;
+                        Object textProv = medTextProvider.get(mediator);
+                        String userText = textProv == null ? "" : (String) textGet.invoke(textProv);
+                        if (userText == null) userText = "";
+                        if (fromTemp && !shouldInterceptTempQuery(userText, kw)) return;
+
+                        if (matchZeroReady(mediator, medResult, medLastText, resultMatches, matchKeyword, kw, userText)) {
+                            return;
+                        }
+                        Object controller = medController.get(mediator);
+                        Object provider = medProvider.get(mediator);
+                        if (controller == null || provider == null) return;
+                        Object webContents = providerContents.get(provider);
+                        long nativePtr = controllerNativePtr.getLong(controller);
+                        if (nativePtr == 0) return;
+                        runKeywordQuery(syncJni, sessionModeFn, inputPageClass, inputSessionMode,
+                                inputCurrentUrl, inputZeroSuggest, nativePtr, webContents, input,
+                                kw, userText, userText.length(), true, false);
+                        syncLastTextIfMatched(mediator, medResult, medLastText, resultMatches, matchKeyword,
+                                kw, userText);
+                    } catch (Throwable failure) {
+                        HookStatus.error(ENTER_ID, failure);
+                    }
+                }
+            });
+
+            // Hook F: Route non-empty non-URL queries through temporary engine asynchronously.
+            HookInstaller.method(controllerStart, new HookInstaller.Callback(BAR_ID) {
+                @Override protected void beforeCall(HookInstaller.Call call) {
+                    if (Looper.myLooper() != Looper.getMainLooper() || !switcherEnabled(ui)) return;
+                    if (call.args.length < 4 || call.args[1] == null) return;
+                    try {
+                        Object input = call.args[1];
+                        SessionHolder holder = findHolderByInput(input);
+                        if (holder == null) return;
+                        String kw = holder.tempKeyword();
+                        if (kw.isEmpty()) return;
+                        if (inputGetSite.invoke(input) != null) return;
+                        String userText = safeInputUserText(inputUserText, input);
+                        if (!shouldInterceptTempQuery(userText, kw)) return;
+                        long nativePtr = controllerNativePtr.getLong(call.thisObject);
+                        if (nativePtr == 0) return;
+                        int cursorArg = call.args[2] instanceof Integer i ? i : userText.length();
+                        boolean preventInline = call.args[3] instanceof Boolean b && b;
+                        runKeywordQuery(syncJni, sessionModeFn, inputPageClass, inputSessionMode,
+                                inputCurrentUrl, inputZeroSuggest, nativePtr, call.args[0], input,
+                                kw, userText, cursorArg, preventInline, true);
+                        call.setResult(null);
+                    } catch (Throwable failure) {
+                        HookStatus.error(BAR_ID, failure);
+                    }
+                }
+            });
+
+            // Hook G: Strip temporary engine keyword prefix from refine arrow / fillIntoEdit results.
+            if (medStripKeyword != null) {
+                HookInstaller.method(medStripKeyword, new HookInstaller.Callback(BAR_ID) {
+                    @Override protected void afterCall(HookInstaller.Call call) {
+                        if (call.hasThrowable() || !switcherEnabled(ui)) return;
+                        SessionHolder holder = sessionsByMediator.get(call.thisObject);
+                        if (holder == null) return;
+                        String kw = holder.tempKeyword();
+                        if (kw.isEmpty()) return;
+                        if (call.getResult() instanceof String text) {
+                            String stripped = stripKeywordPrefix(text, kw);
+                            if (!stripped.equals(text)) call.setResult(stripped);
+                        }
+                    }
+                });
+            }
+
+            installed = true;
+        } catch (Throwable failure) {
+            HookStatus.failed(BAR_ID, failure);
+            HookStatus.failed(ENTER_ID, failure);
+        }
+    }
+
+    private static boolean switcherEnabled(NativeScriptUi ui) {
+        return ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
+                && ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR)
+                && SearchEnginePolicy.isActive();
+    }
+
+    private static Context safeContext(Field field, Object owner) {
+        try {
+            Object value = field.get(owner);
+            return value instanceof Context c ? c : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean matchZeroReady(Object mediator, Field medResult, Field medLastText,
+            Field resultMatches, Field matchKeyword, String keyword, String userText)
+            throws IllegalAccessException {
+        Object last = medLastText.get(mediator);
+        if (!(last instanceof String lastStr) || !lastStr.trim().equals(userText.trim())) return false;
+        Object result = medResult.get(mediator);
+        if (result == null) return false;
+        Object listObj = resultMatches.get(result);
+        if (!(listObj instanceof List<?> list) || list.isEmpty()) return false;
+        Object first = list.get(0);
+        if (first == null) return false;
+        return keyword.equals(matchKeyword.get(first));
+    }
+
+    static boolean shouldInterceptTempQuery(String userText, String keyword) {
+        if (keyword == null || keyword.isEmpty() || userText == null) return false;
+        if (userText.trim().isEmpty()) return false;
+        if (OmniboxEngineDropdown.looksLikeUrl(userText)) return false;
+        return !userText.startsWith(keyword + " ");
+    }
+
+    static String stripKeywordPrefix(String text, String keyword) {
+        if (text == null || keyword == null || keyword.isEmpty()) return text;
+        String prefix = keyword + " ";
+        return text.startsWith(prefix) ? text.substring(prefix.length()) : text;
+    }
+
+    private static SessionHolder findHolderByInput(Object input) {
+        if (input == null) return null;
+        for (SessionHolder holder : sessionsByMediator.values()) {
+            if (holder.input == input) return holder;
+        }
+        return null;
+    }
+
+    private static String safeInputUserText(Method inputUserText, Object input) {
+        if (input == null) return "";
+        try {
+            Object val = inputUserText.invoke(input);
+            return val instanceof String s ? s : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static void syncLastTextIfMatched(Object mediator, Field medResult, Field medLastText,
+            Field resultMatches, Field matchKeyword, String keyword, String userText) {
+        try {
+            Object result = medResult.get(mediator);
+            if (result == null) return;
+            Object listObj = resultMatches.get(result);
+            if (!(listObj instanceof List<?> list) || list.isEmpty()) return;
+            Object first = list.get(0);
+            if (first != null && keyword.equals(matchKeyword.get(first))) {
+                medLastText.set(mediator, userText);
+            }
+        } catch (IllegalAccessException ignored) {}
+    }
+
+    private static void runKeywordQuery(Method syncJni, Method sessionModeFn,
+            Method inputPageClass, Method inputSessionMode, Field inputCurrentUrl,
+            Field inputZeroSuggest, long nativePtr, Object webContents, Object input,
+            String keyword, String userText, int cursorArg, boolean preventInline,
+            boolean wantAsync) throws Exception {
+        String fullText = keyword + " " + userText;
+        int cursor = cursorArg >= 0
+                ? Math.min(cursorArg, userText.length()) + keyword.length() + 1
+                : -1;
+        int pageClass = (Integer) inputPageClass.invoke(input);
+        int rawMode = (Integer) inputSessionMode.invoke(input);
+        boolean zeroSuggest = inputZeroSuggest.getBoolean(input);
+        int sessionMode = (Integer) sessionModeFn.invoke(null, rawMode, zeroSuggest);
+        Object currentUrl = inputCurrentUrl.get(input);
+        syncJni.invoke(null, cursor, pageClass, sessionMode, nativePtr, webContents, fullText,
+                null, currentUrl, preventInline, true, true, wantAsync);
+    }
+
+    private static Activity findActivity(Context context) {
+        Context current = context;
+        for (int i = 0; i < 16 && current != null; i++) {
+            if (current instanceof Activity a) return a;
+            if (!(current instanceof ContextWrapper w)) break;
+            Context base = w.getBaseContext();
+            if (base == current) break;
+            current = base;
+        }
+        return ChromeUiHooks.lastResumedActivity();
+    }
+
+    private static final class SwitcherClickListener implements View.OnClickListener {
+        private final WeakReference<SessionHolder> holderRef;
+
+        SwitcherClickListener(SessionHolder holder) {
+            this.holderRef = new WeakReference<>(holder);
+        }
+
+        @Override public void onClick(View anchor) {
+            SessionHolder holder = holderRef.get();
+            if (holder != null) holder.onIconClicked(anchor);
+        }
+    }
+
+    private static final class StatusBridge {
+        private final NativeScriptUi ui;
+        private final Method statusMedUpdate, statusMedSetClick, statusMedVisibility;
+        private final Field statusMedModel, statusMedContext, statusMedUrlFocus;
+        private final Field statusMedDefaultIcon, statusMedSiteIcon, statusMedFuseboxClick;
+        private final Field statusMedSession, statusSessionInput;
+        private final Constructor<?> iconDrawableCtor, iconBitmapCtor;
+        private final Field iconBitmapField, iconDrawableField, iconTintField;
+        private final Object clickKey, iconKey;
+        private final Method modelGet, modelSet;
+
+        StatusBridge(NativeScriptUi ui, Method statusMedUpdate, Method statusMedSetClick,
+                Method statusMedVisibility, Field statusMedModel, Field statusMedContext,
+                Field statusMedUrlFocus, Field statusMedDefaultIcon, Field statusMedSiteIcon,
+                Field statusMedFuseboxClick, Field statusMedSession, Field statusSessionInput,
+                Constructor<?> iconDrawableCtor, Constructor<?> iconBitmapCtor,
+                Field iconBitmapField, Field iconDrawableField, Field iconTintField,
+                Object clickKey, Object iconKey, Method modelGet, Method modelSet) {
+            this.ui = ui;
+            this.statusMedUpdate = statusMedUpdate;
+            this.statusMedSetClick = statusMedSetClick;
+            this.statusMedVisibility = statusMedVisibility;
+            this.statusMedModel = statusMedModel;
+            this.statusMedContext = statusMedContext;
+            this.statusMedUrlFocus = statusMedUrlFocus;
+            this.statusMedDefaultIcon = statusMedDefaultIcon;
+            this.statusMedSiteIcon = statusMedSiteIcon;
+            this.statusMedFuseboxClick = statusMedFuseboxClick;
+            this.statusMedSession = statusMedSession;
+            this.statusSessionInput = statusSessionInput;
+            this.iconDrawableCtor = iconDrawableCtor;
+            this.iconBitmapCtor = iconBitmapCtor;
+            this.iconBitmapField = iconBitmapField;
+            this.iconDrawableField = iconDrawableField;
+            this.iconTintField = iconTintField;
+            this.clickKey = clickKey;
+            this.iconKey = iconKey;
+            this.modelGet = modelGet;
+            this.modelSet = modelSet;
+        }
+
+        void onStatusUpdated(Object statusMed) {
+            try {
+                Context ctx = safeContext(statusMedContext, statusMed);
+                Activity activity = findActivity(ctx);
+                if (activity != null) {
+                    statusByActivity.put(activity, new WeakReference<>(statusMed));
+                }
+                if (!switcherEnabled(ui)) return;
+
+                Object model = statusMedModel.get(statusMed);
+                if (model == null) return;
+                boolean urlHasFocus = statusMedUrlFocus.getBoolean(statusMed);
+                SessionHolder holder = findHolderForStatus(statusMed, activity);
+
+                if (!urlHasFocus) {
+                    // Leave unfocused NTP '+' and unfocused webpage Site Controls untouched.
+                    return;
+                }
+
+                Object currentClick = modelGet.invoke(model, clickKey);
+                Object fuseboxClick = statusMedFuseboxClick.get(statusMed);
+                boolean replaceable = currentClick == null
+                        || currentClick instanceof SwitcherClickListener
+                        || (fuseboxClick != null && currentClick == fuseboxClick);
+                if (!replaceable) {
+                    return;
+                }
+                if (holder == null) return;
+                holder.syncProfileIfNeeded();
+                if (!holder.canSwitch()) return;
+
+                Engine active = holder.activeEngine();
+                Object resolved = active == null ? null : resolveIcon(holder, statusMed, ctx, active);
+                updatingStatus = true;
+                try {
+                    if (resolved != null) modelSet.invoke(model, iconKey, resolved);
+                    statusMedSetClick.invoke(statusMed, holder.clickListener);
+                    statusMedVisibility.invoke(statusMed);
+                } finally {
+                    updatingStatus = false;
+                }
+            } catch (Throwable failure) {
+                HookStatus.error(BAR_ID, failure);
+            }
+        }
+
+        private SessionHolder findHolderForStatus(Object statusMed, Activity activity) {
+            try {
+                Object session = statusMedSession.get(statusMed);
+                Object statusInput = session == null ? null : statusSessionInput.get(session);
+                if (statusInput != null) {
+                    for (SessionHolder holder : sessionsByMediator.values()) {
+                        if (holder.input == statusInput) return holder;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            if (activity != null) {
+                for (SessionHolder holder : sessionsByMediator.values()) {
+                    if (holder.owns(activity) && holder.sessionActive) return holder;
+                }
+            }
+            return null;
+        }
+
+        private Object resolveIcon(SessionHolder holder, Object statusMed, Context ctx, Engine engine)
+                throws Exception {
+            Object candidate = holder.tempEngine != null
+                    ? null
+                    : (engine.isDefault() ? statusMedDefaultIcon.get(statusMed) : statusMedSiteIcon.get(statusMed));
+            if (!isMonochromeFallback(candidate)) {
+                return candidate;
+            }
+            Bitmap builtIn = SearchEnginePolicy.builtInIcon(engine.templateUrl());
+            if (builtIn != null && !builtIn.isRecycled()) {
+                return iconBitmapCtor.newInstance(builtIn);
+            }
+            Bitmap cached = holder.dropdown.cachedIcon(engine.keyword());
+            if (cached != null) {
+                return iconBitmapCtor.newInstance(cached);
+            }
+            holder.ensureIconFetched(engine, statusMed);
+            Context drawCtx = ctx != null ? ctx : holder.activityRef.get();
+            int sizePx = drawCtx != null ? NativeUi.dp(drawCtx, 20) : 60;
+            Drawable mono = OmniboxEngineDropdown.MonogramDrawable.tonal(
+                    drawCtx, SearchEnginePolicy.isOffTheRecord(holder.profile), engine.displayName(), sizePx);
+            return iconDrawableCtor.newInstance(mono);
+        }
+
+        private boolean isMonochromeFallback(Object iconRes) {
+            if (iconRes == null) return true;
+            try {
+                if (iconBitmapField.get(iconRes) != null) return false;
+                if (iconDrawableField.get(iconRes) != null) return false;
+                return iconTintField.getInt(iconRes) != 0;
+            } catch (IllegalAccessException ignored) {
+                return true;
+            }
+        }
+    }
+
+    private static final class SessionHolder {
+        private final NativeScriptUi ui;
+        private final WeakReference<Activity> activityRef;
+        private final Method coordEnter;
+        private final Field medController, medProvider, medTextProvider;
+        private final Field medResult, medLastText, resultMatches, matchKeyword;
+        private final Field providerProfile, providerContents;
+        private final Method textGet, inputGetSite, inputSetSite, inputUserText;
+        private final Method inputPageClass, inputSessionMode;
+        private final Field inputCurrentUrl, inputZeroSuggest, controllerNativePtr;
+        private final Method sessionModeFn, controllerStart, syncJni, statusMedUpdate;
+        private final Handler main;
+        private final OmniboxEngineDropdown dropdown;
+        private final SwitcherClickListener clickListener;
+        private final Set<String> pendingIconKeys = new HashSet<>();
+
+        private Object coordinator;
+        private Object mediator;
+        private Object input;
+        private Object service;
+        private Object observer;
+        private Object profile;
+        private List<Engine> engines = List.of();
+        private boolean sessionActive;
+        private Engine tempEngine;
+        private CharSequence savedHint;
+        private boolean hintOverridden;
+        private WeakReference<TextView> watchedUrlBar = new WeakReference<>(null);
+        private TextWatcher hintWatcher;
+
+        SessionHolder(NativeScriptUi ui, Activity activity,
+                Method coordEnter, Field medController, Field medProvider, Field medTextProvider,
+                Field medResult, Field medLastText, Field resultMatches, Field matchKeyword,
+                Field providerProfile, Field providerContents, Method textGet, Method inputGetSite,
+                Method inputSetSite, Method inputUserText, Method inputPageClass,
+                Method inputSessionMode, Field inputCurrentUrl, Field inputZeroSuggest,
+                Method sessionModeFn, Field controllerNativePtr, Method controllerStart,
+                Method syncJni, Handler main, Method statusMedUpdate) {
+            this.ui = ui;
+            this.activityRef = new WeakReference<>(activity);
+            this.coordEnter = coordEnter;
+            this.medController = medController;
+            this.medProvider = medProvider;
+            this.medTextProvider = medTextProvider;
+            this.medResult = medResult;
+            this.medLastText = medLastText;
+            this.resultMatches = resultMatches;
+            this.matchKeyword = matchKeyword;
+            this.providerProfile = providerProfile;
+            this.providerContents = providerContents;
+            this.textGet = textGet;
+            this.inputGetSite = inputGetSite;
+            this.inputSetSite = inputSetSite;
+            this.inputUserText = inputUserText;
+            this.inputPageClass = inputPageClass;
+            this.inputSessionMode = inputSessionMode;
+            this.inputCurrentUrl = inputCurrentUrl;
+            this.inputZeroSuggest = inputZeroSuggest;
+            this.sessionModeFn = sessionModeFn;
+            this.controllerNativePtr = controllerNativePtr;
+            this.controllerStart = controllerStart;
+            this.syncJni = syncJni;
+            this.main = main;
+            this.statusMedUpdate = statusMedUpdate;
+            this.clickListener = new SwitcherClickListener(this);
+            this.dropdown = new OmniboxEngineDropdown(activity,
+                    new OmniboxEngineDropdown.IconLoader() {
+                        @Override public Bitmap builtIn(Engine engine) {
+                            return SearchEnginePolicy.builtInIcon(engine.templateUrl());
+                        }
+                        @Override public void fetch(Engine engine, Consumer<Bitmap> callback) {
+                            SearchEnginePolicy.fetchIcon(profile, engine.templateUrl(), main, callback);
+                        }
+                    },
+                    this::handleSelect,
+                    this::handleLongPress,
+                    this::handleManage);
+        }
+
+        boolean owns(Activity activity) {
+            return activityRef.get() == activity;
+        }
+
+        void bindCoordinator(Object coord, Object med) {
+            this.coordinator = coord;
+            this.mediator = med;
+        }
+
+        void onSessionChanged(Object med, Object newInput) {
+            boolean inputChanged = newInput != this.input;
+            this.mediator = med;
+            this.input = newInput;
+            this.sessionActive = newInput != null;
+            if (!sessionActive) {
+                clearTempEngine(false);
+                savedHint = null;
+                dropdown.dismiss();
+                detachObserver();
+                return;
+            }
+            if (inputChanged) {
+                clearTempEngine(false);
+                savedHint = null;
+                captureHintIfNeeded();
+            }
+            refreshProfileAndEngines();
+            refreshStatusIcon();
+            main.post(() -> {
+                captureHintIfNeeded();
+                syncProfileIfNeeded();
+                refreshStatusIcon();
+            });
+            main.postDelayed(() -> {
+                captureHintIfNeeded();
+                syncProfileIfNeeded();
+                refreshStatusIcon();
+            }, 60);
+        }
+
+        void onActivityPaused() {
+            dropdown.dismiss();
+        }
+
+        void destroy() {
+            sessionActive = false;
+            clearTempEngine(false);
+            savedHint = null;
+            dropdown.dismiss();
+            detachObserver();
+            pendingIconKeys.clear();
+        }
+
+        boolean canSwitch() {
+            int pageClass = 0;
+            if (input != null) {
+                try { pageClass = (Integer) inputPageClass.invoke(input); }
+                catch (Throwable ignored) {}
+            }
+            return OmniboxEngineDropdown.shouldShow(
+                    ui.store.chrome(ChromeFlag.CUSTOM_SEARCH_ENGINES)
+                            && ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR),
+                    SearchEnginePolicy.isActive(),
+                    pageClass,
+                    engines.size(),
+                    sessionActive);
+        }
+
+        Engine defaultEngine() {
+            for (Engine engine : engines) {
+                if (engine.isDefault()) return engine;
+            }
+            return null;
+        }
+
+        String tempKeyword() {
+            return tempEngine != null && tempEngine.keyword() != null ? tempEngine.keyword() : "";
+        }
+
+        Engine activeEngine() {
+            if (tempEngine != null) return tempEngine;
+            String activeKw = activeKeyword();
+            if (!activeKw.isEmpty()) {
+                for (Engine engine : engines) {
+                    if (activeKw.equals(engine.keyword())) return engine;
+                }
+            }
+            return defaultEngine();
+        }
+
+        String activeKeyword() {
+            if (tempEngine != null) return tempKeyword();
+            if (input == null) return "";
+            try { return readSiteKeyword(inputGetSite.invoke(input)); }
+            catch (Throwable ignored) { return ""; }
+        }
+
+        void onIconClicked(View anchor) {
+            if (!sessionActive || !switcherEnabled(ui)) return;
+            syncProfileIfNeeded();
+            if (!canSwitch()) return;
+            dropdown.toggle(anchor, engines, activeKeyword(), SearchEnginePolicy.isOffTheRecord(profile));
+        }
+
+        void ensureIconFetched(Engine engine, Object statusMed) {
+            String kw = engine.keyword();
+            if (kw == null || kw.isEmpty() || profile == null || !pendingIconKeys.add(kw)) return;
+            WeakReference<Object> statusRef = new WeakReference<>(statusMed);
+            SearchEnginePolicy.fetchIcon(profile, engine.templateUrl(), main, bmp -> {
+                pendingIconKeys.remove(kw);
+                if (bmp == null || bmp.isRecycled()) return;
+                dropdown.cacheIcon(kw, bmp);
+                Object live = statusRef.get();
+                if (live != null && sessionActive) {
+                    try { statusMedUpdate.invoke(live, 0); }
+                    catch (Throwable ignored) {}
+                }
+            });
+        }
+
+        private void refreshStatusIcon() {
+            Activity activity = activityRef.get();
+            if (activity == null) return;
+            WeakReference<Object> ref = statusByActivity.get(activity);
+            Object statusMed = ref == null ? null : ref.get();
+            if (statusMed == null) return;
+            try {
+                statusMedUpdate.invoke(statusMed, 0);
+            } catch (Throwable ignored) {}
+        }
+
+        private void syncProfileIfNeeded() {
+            if (!sessionActive || mediator == null) return;
+            try {
+                Object provider = medProvider.get(mediator);
+                if (provider == null) return;
+                Object liveProfile = providerProfile.get(provider);
+                if (liveProfile == null) return;
+                if (liveProfile != this.profile || this.service == null) {
+                    refreshProfileAndEngines();
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        private void refreshProfileAndEngines() {
+            if (mediator == null || !ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_BAR)) return;
+            try {
+                Object provider = medProvider.get(mediator);
+                if (provider == null) return;
+                Object nextProfile = providerProfile.get(provider);
+                if (nextProfile == null) return;
+                boolean profileChanged = nextProfile != this.profile;
+                this.profile = nextProfile;
+                Object nextService = SearchEnginePolicy.templateUrlService(nextProfile);
+                if (nextService == null) return;
+                if (profileChanged || nextService != this.service) {
+                    detachObserver();
+                    dropdown.clearIconCache();
+                    pendingIconKeys.clear();
+                    this.service = nextService;
+                    this.observer = SearchEnginePolicy.addObserver(nextService, () -> main.post(this::reloadEngines));
+                }
+                SearchEnginePolicy.runWhenLoaded(nextService, this::reloadEngines);
+            } catch (Throwable failure) {
+                HookStatus.error(BAR_ID, failure);
+            }
+        }
+
+        private void reloadEngines() {
+            if (service == null) return;
+            engines = SearchEnginePolicy.loadEngines(service);
+            if (tempEngine != null) {
+                String kw = tempKeyword();
+                Engine matched = null;
+                for (Engine engine : engines) {
+                    if (kw.equals(engine.keyword())) {
+                        matched = engine;
+                        break;
+                    }
+                }
+                if (matched == null || matched.isDefault()) {
+                    clearTempEngine(false);
+                } else {
+                    tempEngine = matched;
+                }
+            }
+            prewarmIcons();
+            refreshStatusIcon();
+        }
+
+        private void prewarmIcons() {
+            if (profile == null || engines.isEmpty()) return;
+            for (Engine engine : engines) {
+                String kw = engine.keyword();
+                if (kw == null || kw.isEmpty()) continue;
+                Bitmap builtIn = SearchEnginePolicy.builtInIcon(engine.templateUrl());
+                if (builtIn != null && !builtIn.isRecycled()) continue;
+                if (dropdown.cachedIcon(kw) != null) continue;
+                if (!pendingIconKeys.add(kw)) continue;
+                SearchEnginePolicy.fetchIcon(profile, engine.templateUrl(), main, bmp -> {
+                    pendingIconKeys.remove(kw);
+                    if (bmp == null || bmp.isRecycled()) return;
+                    dropdown.cacheIcon(kw, bmp);
+                });
+            }
+        }
+
+        private void detachObserver() {
+            if (service != null && observer != null) {
+                SearchEnginePolicy.removeObserver(service, observer);
+            }
+            observer = null;
+        }
+
+        private void handleSelect(Engine engine, boolean wasActive) {
+            if (mediator == null || input == null) return;
+            try {
+                String userText = currentUserText();
+                boolean direct = ui.store.chrome(ChromeFlag.OMNIBOX_ENGINE_DIRECT_SEARCH);
+                boolean targetDefault = engine.isDefault() || wasActive;
+                if (inputGetSite.invoke(input) != null) {
+                    inputSetSite.invoke(input, (Object) null);
+                }
+
+                if (direct && !targetDefault && shouldInterceptTempQuery(userText, engine.keyword())) {
+                    setTempEngine(engine);
+                    refreshStatusIcon();
+                    Object controller = medController.get(mediator);
+                    Object provider = medProvider.get(mediator);
+                    Object coord = coordinator != null ? coordinator : mediatorCoordinator.get(mediator);
+                    if (controller != null && provider != null) {
+                        Object webContents = providerContents.get(provider);
+                        long nativePtr = controllerNativePtr.getLong(controller);
+                        if (nativePtr != 0) {
+                            runKeywordQuery(syncJni, sessionModeFn, inputPageClass, inputSessionMode,
+                                    inputCurrentUrl, inputZeroSuggest, nativePtr, webContents, input,
+                                    engine.keyword(), userText, userText.length(), true, false);
+                            syncLastTextIfMatched(mediator, medResult, medLastText, resultMatches,
+                                    matchKeyword, engine.keyword(), userText);
+                        }
+                        if (coord != null) {
+                            coordEnter.invoke(coord, 0, SystemClock.uptimeMillis());
+                        } else {
+                            submitViaUrlBar();
+                        }
+                    }
+                    return;
+                }
+
+                setTempEngine(targetDefault ? null : engine);
+                refreshStatusIcon();
+                if (!userText.trim().isEmpty() && !OmniboxEngineDropdown.looksLikeUrl(userText)) {
+                    Object controller = medController.get(mediator);
+                    Object provider = medProvider.get(mediator);
+                    if (controller != null && provider != null) {
+                        Object webContents = providerContents.get(provider);
+                        controllerStart.invoke(controller, webContents, input, userText.length(), false);
+                    }
+                }
+            } catch (Throwable failure) {
+                HookStatus.error(BAR_ID, failure);
+            }
+        }
+
+        private void setTempEngine(Engine engine) {
+            if (engine == null) {
+                clearTempEngine(true);
+                return;
+            }
+            captureHintIfNeeded();
+            tempEngine = engine;
+            attachHintWatcher();
+            applyTempHintIfEmpty();
+        }
+
+        private void clearTempEngine(boolean restoreHint) {
+            detachHintWatcher();
+            tempEngine = null;
+            if (!hintOverridden) return;
+            TextView urlBar = findUrlBar();
+            if (urlBar != null && (restoreHint || !sessionActive || urlBar.getText().length() == 0)) {
+                CharSequence fallback = savedHint;
+                if (fallback == null || fallback.length() == 0) {
+                    Engine def = defaultEngine();
+                    Activity activity = activityRef.get();
+                    if (def != null && activity != null) {
+                        fallback = ModuleStrings.forHost(activity)
+                                .getString(R.string.omnibox_search_hint, def.displayName());
+                    }
+                }
+                if (fallback != null) urlBar.setHint(fallback);
+            }
+            hintOverridden = false;
+        }
+
+        private void captureHintIfNeeded() {
+            if (hintOverridden || (savedHint != null && savedHint.length() > 0)) return;
+            TextView urlBar = findUrlBar();
+            if (urlBar == null) return;
+            CharSequence hint = urlBar.getHint();
+            if (hint != null && hint.length() > 0) {
+                savedHint = hint;
+            }
+        }
+
+        private void attachHintWatcher() {
+            TextView urlBar = findUrlBar();
+            if (urlBar == null) return;
+            TextView prev = watchedUrlBar.get();
+            if (prev == urlBar && hintWatcher != null) return;
+            detachHintWatcher();
+            hintWatcher = new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) {
+                    if (s != null && s.length() == 0 && tempEngine != null) {
+                        main.post(() -> {
+                            if (sessionActive && tempEngine != null) applyTempHintIfEmpty();
+                        });
+                    }
+                }
+            };
+            urlBar.addTextChangedListener(hintWatcher);
+            watchedUrlBar = new WeakReference<>(urlBar);
+        }
+
+        private void detachHintWatcher() {
+            TextView prev = watchedUrlBar.get();
+            if (prev != null && hintWatcher != null) {
+                try { prev.removeTextChangedListener(hintWatcher); }
+                catch (Throwable ignored) {}
+            }
+            watchedUrlBar = new WeakReference<>(null);
+            hintWatcher = null;
+        }
+
+        private void applyTempHintIfEmpty() {
+            if (tempEngine == null || !sessionActive) return;
+            if (!currentUserText().isEmpty()) return;
+            TextView urlBar = findUrlBar();
+            if (urlBar == null || urlBar.getText().length() != 0) return;
+            Activity activity = activityRef.get();
+            if (activity == null) return;
+            captureHintIfNeeded();
+            String hint = ModuleStrings.forHost(activity)
+                    .getString(R.string.omnibox_search_hint, tempEngine.displayName());
+            urlBar.setHint(hint);
+            hintOverridden = true;
+        }
+
+        private TextView findUrlBar() {
+            Activity activity = activityRef.get();
+            if (activity == null) return null;
+            View root = activity.findViewById(android.R.id.content);
+            if (root == null) return null;
+            int id = root.getResources().getIdentifier("url_bar", "id", root.getContext().getPackageName());
+            View urlBar = id == 0 ? null : root.findViewById(id);
+            return urlBar instanceof TextView tv ? tv : null;
+        }
+
+        private void handleLongPress(Engine engine) {
+            if (service == null || engine.isDefault()) return;
+            Activity activity = activityRef.get();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+            if (SearchEnginePolicy.isDefaultSearchManaged(service)) {
+                Toast.makeText(activity, ModuleStrings.string(activity, R.string.search_engine_managed_hint),
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Dialog dialog = ui.dialog(activity, ModuleStrings.string(activity, R.string.set_default_engine_title), false);
+            Context ctx = dialog.getContext();
+            LinearLayout box = NativeUi.dialogContainer(ctx);
+            box.addView(NativeUi.dialogTitle(ctx,
+                    ModuleStrings.forHost(activity).getString(R.string.set_default_engine_prompt, engine.displayName()), false),
+                    new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout actions = NativeUi.dialogActions(ctx, false);
+            LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1, -2);
+            actionsLp.topMargin = NativeUi.dp(ctx, 20);
+            Button cancel = ui.material.tonalButton(ctx);
+            cancel.setText(ModuleStrings.string(activity, R.string.cancel));
+            cancel.setOnClickListener(v -> dialog.dismiss());
+            Button confirm = ui.material.button(ctx, true);
+            confirm.setText(ModuleStrings.string(activity, R.string.set_as_default));
+            confirm.setOnClickListener(v -> {
+                dialog.dismiss();
+                if (SearchEnginePolicy.setDefaultSearchEngine(service, engine.keyword())) {
+                    clearTempEngine(false);
+                    savedHint = null;
+                    try {
+                        if (input != null && inputGetSite.invoke(input) != null) {
+                            inputSetSite.invoke(input, (Object) null);
+                        }
+                    } catch (Throwable ignored) {}
+                    reloadEngines();
+                }
+            });
+            actions.addView(cancel);
+            actions.addView(confirm);
+            box.addView(actions, actionsLp);
+            NativeUi.presentDialog(activity, dialog, box, NativeUi.DIALOG_COMPACT);
+        }
+
+        private void handleManage() {
+            Activity activity = activityRef.get();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                activity = ChromeUiHooks.lastResumedActivity();
+            }
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+            onActivityPaused();
+            SearchEnginePolicy.openSettings(activity);
+        }
+
+        private void submitViaUrlBar() {
+            Activity activity = activityRef.get();
+            if (activity == null) return;
+            View root = activity.findViewById(android.R.id.content);
+            if (root == null) return;
+            int id = root.getResources().getIdentifier("url_bar", "id", root.getContext().getPackageName());
+            View urlBar = id == 0 ? null : root.findViewById(id);
+            if (urlBar instanceof TextView tv) {
+                tv.onEditorAction(EditorInfo.IME_ACTION_GO);
+            }
+        }
+
+        private String currentUserText() {
+            try {
+                if (mediator != null) {
+                    Object tp = medTextProvider.get(mediator);
+                    if (tp != null) {
+                        Object t = textGet.invoke(tp);
+                        if (t instanceof String s) return s;
+                    }
+                }
+                if (input != null) {
+                    Object t = inputUserText.invoke(input);
+                    if (t instanceof String s) return s;
+                }
+            } catch (Throwable ignored) {}
+            return "";
+        }
+
+        private static String readSiteKeyword(Object siteData) {
+            if (siteData == null) return "";
+            try {
+                Object val = ChromeHostResolver.requireField("omnibox_site_keyword").get(siteData);
+                return val instanceof String s ? s : "";
+            } catch (Throwable ignored) {
+                return "";
+            }
+        }
+    }
+}

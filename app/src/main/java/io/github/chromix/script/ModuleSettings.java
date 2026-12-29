@@ -12,6 +12,7 @@ import org.json.JSONObject;
 
 /** Module settings share the caller's database, transaction and write lock. */
 final class ModuleSettings {
+    private static final String PENDING_SEARCH_ENGINE_RESET = "pending_search_engine_reset";
     private final SQLiteOpenHelper database;
     private final java.util.concurrent.atomic.AtomicLong adBlockRevision = new java.util.concurrent.atomic.AtomicLong();
     private volatile AdBlockConfig cachedAdBlockConfig;
@@ -67,6 +68,41 @@ final class ModuleSettings {
     void setWebRtcBlocked(boolean blocked) { setFlag(ChromeFlag.DISABLE_WEB_RTC, blocked); }
     boolean quicDisabled() { return flag(ChromeFlag.DISABLE_QUIC); }
     void setQuicDisabled(boolean disabled) { setFlag(ChromeFlag.DISABLE_QUIC, disabled); }
+
+    boolean pendingSearchEngineReset() {
+        synchronized (database) {
+            return "true".equals(readSetting(PENDING_SEARCH_ENGINE_RESET));
+        }
+    }
+
+    void setPendingSearchEngineReset(boolean pending) {
+        SQLiteDatabase db = database.getWritableDatabase();
+        if (pending) {
+            writeModuleSettingInTx(db, PENDING_SEARCH_ENGINE_RESET, "true");
+        } else {
+            db.delete("module_settings", "section = ?", new String[]{PENDING_SEARCH_ENGINE_RESET});
+        }
+    }
+
+    boolean consumePendingSearchEngineReset() {
+        synchronized (database) {
+            if (!"true".equals(readSetting(PENDING_SEARCH_ENGINE_RESET))) return false;
+            SQLiteDatabase db = database.getWritableDatabase();
+            db.beginTransaction();
+            try {
+                boolean wasPending = false;
+                try (Cursor c = db.query("module_settings", new String[]{"payload"},
+                        "section = ?", new String[]{PENDING_SEARCH_ENGINE_RESET}, null, null, null)) {
+                    wasPending = c.moveToFirst() && "true".equals(c.getString(0));
+                }
+                int deleted = db.delete("module_settings", "section = ?", new String[]{PENDING_SEARCH_ENGINE_RESET});
+                db.setTransactionSuccessful();
+                return wasPending && deleted > 0;
+            } finally {
+                db.endTransaction();
+            }
+        }
+    }
 
     static void writeModuleSettingInTx(SQLiteDatabase db, String section, String payload) {
         ContentValues row = new ContentValues();

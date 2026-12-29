@@ -7,6 +7,7 @@ import io.github.chromix.BuildConfig;
 import io.github.chromix.script.DocumentResult;
 import io.github.chromix.script.ScriptFile;
 import io.github.chromix.script.ScriptStore;
+import io.github.chromix.script.SearchEngineBackup;
 import io.github.chromix.script.UserScript;
 import io.github.chromix.adblock.AdBlockService;
 import io.github.chromix.host.ChromeNetworkPolicy;
@@ -14,6 +15,7 @@ import io.github.chromix.host.NtpShortcutsPolicy;
 import io.github.chromix.host.PlusHomepage;
 import io.github.chromix.host.HookStatus;
 import io.github.chromix.host.NativeDevToolsBridge;
+import io.github.chromix.host.SearchEnginePolicy;
 import io.github.chromix.core.BackupArchive;
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ModuleLog;
@@ -146,30 +148,70 @@ final class BackupTransferController {
         try {
             ui.toast(activity, string(activity, R.string.preparing_backup));
             File cache = activity.getCacheDir();
-            runFile(() -> {
-                File file = null;
-                try {
-                    file = createExport(cache);
-                    store.backupToFile(selected, file);
-                    // close() may drop queued UI callbacks. Publish the file for cleanup first.
-                    pending.tempFile = file;
-                    ui.main.post(() -> {
-                        if (!exports.contains(token)) { pending.cleanup(); return; }
-                        pending.prepared = true;
-                        deliverExport(token);
-                    });
-                } catch (Exception failure) {
-                    discardExport(file);
-                    ui.main.post(() -> {
-                        pending.failure = failure;
-                        deliverExport(token);
-                    });
+            if (selected.contains(BackupArchive.Part.SEARCH_ENGINES)) {
+                if (!SearchEnginePolicy.canBackupRestore()) {
+                    exports.take(activity, token);
+                    ui.fileError(activity, string(activity, R.string.export_failed),
+                            string(activity, R.string.backup_search_engines_unavailable));
+                    return;
                 }
-            });
+                SearchEnginePolicy.exportCustomEnginesWhenLoaded(list -> {
+                    if (!exports.contains(token)) return;
+                    if (list == null) {
+                        exports.take(activity, token);
+                        if (ui.alive(activity)) {
+                            ui.fileError(activity, string(activity, R.string.export_failed),
+                                    string(activity, R.string.backup_search_engines_unavailable));
+                        }
+                        return;
+                    }
+                    java.util.List<SearchEngineBackup.Entry> entries = new java.util.ArrayList<>(list.size());
+                    for (SearchEnginePolicy.CustomEngine item : list) {
+                        entries.add(new SearchEngineBackup.Entry(item.name(), item.keyword(), item.url()));
+                    }
+                    SearchEngineBackup snapshot;
+                    try {
+                        snapshot = SearchEngineBackup.of(entries);
+                    } catch (IllegalArgumentException failure) {
+                        exports.take(activity, token);
+                        if (ui.alive(activity)) {
+                            ui.fileError(activity, string(activity, R.string.export_failed), failure.getMessage());
+                        }
+                        return;
+                    }
+                    writeBackupExport(cache, selected, snapshot, pending, token);
+                });
+                return;
+            }
+            writeBackupExport(cache, selected, null, pending, token);
         } catch (RuntimeException failure) {
             exports.take(activity, token);
             throw failure;
         }
+    }
+
+    private void writeBackupExport(File cache, EnumSet<BackupArchive.Part> selected,
+                                   SearchEngineBackup searchEngines, ExportPayload pending, String token) {
+        runFile(() -> {
+            File file = null;
+            try {
+                file = createExport(cache);
+                store.backupToFile(selected, searchEngines, file);
+                // close() may drop queued UI callbacks. Publish the file for cleanup first.
+                pending.tempFile = file;
+                ui.main.post(() -> {
+                    if (!exports.contains(token)) { pending.cleanup(); return; }
+                    pending.prepared = true;
+                    deliverExport(token);
+                });
+            } catch (Exception failure) {
+                discardExport(file);
+                ui.main.post(() -> {
+                    pending.failure = failure;
+                    deliverExport(token);
+                });
+            }
+        });
     }
 
     private void deliverExport(String token) {
@@ -371,12 +413,41 @@ final class BackupTransferController {
                             NtpShortcutsPolicy.sync(store);
                         }
                         ui.notifyUpdates();
-                        String parts = chosenParts.stream()
+                        boolean restoreEngines = chosenParts.contains(BackupArchive.Part.SEARCH_ENGINES)
+                                && preview.searchEngines() != null;
+                        String otherParts = chosenParts.stream()
+                                .filter(part -> part != BackupArchive.Part.SEARCH_ENGINES)
                                 .map(part -> BackupPage.partTitle(target, part))
                                 .collect(java.util.stream.Collectors.joining(string(target, R.string.script_list_separator)));
+                        if (restoreEngines) {
+                            java.util.List<SearchEnginePolicy.CustomEngine> entries = new java.util.ArrayList<>();
+                            for (SearchEngineBackup.Entry entry : preview.searchEngines().entries()) {
+                                entries.add(new SearchEnginePolicy.CustomEngine(entry.name(), entry.keyword(), entry.url()));
+                            }
+                            SearchEnginePolicy.restoreCustomEnginesWhenLoaded(entries, summary -> {
+                                var strings = ModuleStrings.forHost(target);
+                                String engineText;
+                                if (summary.unavailable()) {
+                                    engineText = strings.getString(R.string.backup_search_engines_restore_unavailable);
+                                } else if (summary.failed() > 0) {
+                                    engineText = strings.getString(R.string.backup_search_engines_restored_with_failed,
+                                            summary.added(), summary.skipped(), summary.failed());
+                                } else {
+                                    engineText = strings.getString(R.string.backup_search_engines_restored,
+                                            summary.added(), summary.skipped());
+                                }
+                                String message = otherParts.isEmpty()
+                                        ? engineText
+                                        : strings.getString(
+                                                mode == ScriptStore.RestoreMode.MERGE ? R.string.merged_summary : R.string.restored_summary,
+                                                otherParts) + " · " + engineText;
+                                ui.toast(context, message);
+                            });
+                            return;
+                        }
                         ui.toast(context, ModuleStrings.forHost(target).getString(
                                 mode == ScriptStore.RestoreMode.MERGE ? R.string.merged_summary : R.string.restored_summary,
-                                parts));
+                                otherParts));
                     });
                 } catch (Exception failure) {
                     ui.main.post(() -> {

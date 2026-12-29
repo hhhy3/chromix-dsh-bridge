@@ -515,7 +515,9 @@ public class ChromeDexIndexTest {
         var failures = Map.copyOf(result.failures());
         var empty = ChromeDexIndex.scanClasses(List.of());
         assertTrue(empty.members().isEmpty());
-        assertEquals(Set.of(ChromeDexIndex.KEYS), empty.failures().keySet());
+        var expectedFailures = new java.util.HashSet<>(Set.of(ChromeDexIndex.KEYS));
+        expectedFailures.addAll(Set.of(ChromeDexSearchEngines.JNI_KEYS));
+        assertEquals(expectedFailures, empty.failures().keySet());
         assertTrue(empty.failures().values().stream().allMatch(reason -> !reason.isBlank()));
         assertEquals(members, result.members());
         assertEquals(failures, result.failures());

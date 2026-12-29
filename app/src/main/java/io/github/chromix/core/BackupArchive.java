@@ -21,7 +21,10 @@ public final class BackupArchive {
     public static final String MANIFEST_FILE = "manifest.json";
 
     public enum Part {
-        USERSCRIPTS("userscripts", "用户脚本"), ADBLOCK("adblock", "广告拦截配置"), CHROME("chrome", "Chrome 设置");
+        USERSCRIPTS("userscripts", "用户脚本"),
+        ADBLOCK("adblock", "广告拦截配置"),
+        CHROME("chrome", "Chrome 设置"),
+        SEARCH_ENGINES("search_engines", "自定义搜索引擎");
         public final String key, title, file;
         Part(String key, String title) { this.key = key; this.title = title; file = key + ".json"; }
     }

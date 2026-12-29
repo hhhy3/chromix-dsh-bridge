@@ -265,6 +265,18 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         else policy(flag.policyKey, enabled);
     }
 
+    public synchronized boolean pendingSearchEngineReset() {
+        return settings.pendingSearchEngineReset();
+    }
+
+    public synchronized void setPendingSearchEngineReset(boolean pending) {
+        settings.setPendingSearchEngineReset(pending);
+    }
+
+    public synchronized boolean consumePendingSearchEngineReset() {
+        return settings.consumePendingSearchEngineReset();
+    }
+
     public enum RestoreMode { REPLACE, MERGE }
 
     public record DataOverview(int scriptCount, long scriptBytes, int subscriptionCount,
@@ -456,8 +468,18 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         return backups.backup(selected);
     }
 
+    public synchronized byte[] backup(Set<BackupArchive.Part> selected, SearchEngineBackup searchEngines)
+            throws JSONException, IOException {
+        return backups.backup(selected, searchEngines);
+    }
+
     public synchronized void backupToFile(Set<BackupArchive.Part> selected, java.io.File target) throws JSONException, IOException {
         backups.backupToFile(selected, target);
+    }
+
+    public synchronized void backupToFile(Set<BackupArchive.Part> selected, SearchEngineBackup searchEngines,
+                                          java.io.File target) throws JSONException, IOException {
+        backups.backupToFile(selected, searchEngines, target);
     }
 
     static void requireSelection(Set<BackupArchive.Part> selected) {
@@ -475,6 +497,8 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
         public final int customRuleCount;
         public final int disabledSiteCount;
         public final boolean includesChrome;
+        public final boolean includesSearchEngines;
+        public final int searchEngineCount;
         public final int strippedHttpOnlyPermissions;
         public final int strippedIncognitoPermissions;
         public final int strippedTrustedSubscriptions;
@@ -489,6 +513,8 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             customRuleCount = backup.customRuleCount;
             disabledSiteCount = backup.disabledSiteCount;
             includesChrome = backup.chrome != null;
+            includesSearchEngines = backup.searchEngines != null;
+            searchEngineCount = includesSearchEngines ? backup.searchEngines.size() : 0;
             strippedHttpOnlyPermissions = includesScripts ? backup.scripts.strippedHttpOnlyPermissions : 0;
             strippedIncognitoPermissions = includesScripts ? backup.scripts.strippedIncognitoPermissions : 0;
             strippedTrustedSubscriptions = backup.strippedTrustedSubscriptions;
@@ -498,12 +524,14 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             if (includesScripts) available.add(BackupArchive.Part.USERSCRIPTS);
             if (includesAdBlock) available.add(BackupArchive.Part.ADBLOCK);
             if (includesChrome) available.add(BackupArchive.Part.CHROME);
+            if (includesSearchEngines) available.add(BackupArchive.Part.SEARCH_ENGINES);
             missing = EnumSet.copyOf(selected);
             missing.removeAll(available);
             if (available.isEmpty()) {
                 throw new IllegalArgumentException("备份中没有勾选的内容，请调整勾选项后重试");
             }
         }
+        public SearchEngineBackup searchEngines() { return backup.searchEngines; }
         public EnumSet<BackupArchive.Part> availableParts() { return EnumSet.copyOf(available); }
         public String partDetail(BackupArchive.Part part) {
             return switch (part) {
@@ -512,6 +540,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
                         + (customRuleCount > 0 ? " · " + customRuleCount + " 条规则" : "")
                         + (disabledSiteCount > 0 ? " · " + disabledSiteCount + " 个站点例外" : "");
                 case CHROME -> "WebRTC、QUIC、下载器与快捷入口";
+                case SEARCH_ENGINES -> searchEngineCount + " 个自定义搜索引擎";
             };
         }
         public String contents() { return contents(available); }
@@ -520,6 +549,7 @@ public final class ScriptStore extends SQLiteOpenHelper implements ChromeNetwork
             if (includesScripts && chosen.contains(BackupArchive.Part.USERSCRIPTS)) parts.add("用户脚本（" + scriptCount + " 个）");
             if (includesAdBlock && chosen.contains(BackupArchive.Part.ADBLOCK)) parts.add("广告拦截（" + subscriptionCount + " 个自定义订阅）");
             if (includesChrome && chosen.contains(BackupArchive.Part.CHROME)) parts.add("Chrome 设置");
+            if (includesSearchEngines && chosen.contains(BackupArchive.Part.SEARCH_ENGINES)) parts.add("自定义搜索引擎（" + searchEngineCount + " 个）");
             return String.join("、", parts);
         }
         public String missingContents() {

@@ -84,4 +84,29 @@ public final class HookStatusReportAndLaunchTest {
         InitialValueSupplier chrome162 = (InitialValueSupplier) ChromeSettingsPages.newTitleSupplier(InitialValueSupplier.class, "chromix");
         assertEquals("chromix", chrome162.value);
     }
+
+    @Test public void titleSupplierReusesInstancePerFragmentAndUpdatesValue() {
+        Object fragmentA = new Object();
+        Object fragmentB = new Object();
+        int[] created = {0};
+
+        NoArgSupplier first = (NoArgSupplier) ChromeSettingsPages.titleSupplier(fragmentA, "Chrome 设置", () -> {
+            created[0]++;
+            return ChromeSettingsPages.newTitleSupplier(NoArgSupplier.class, "Chrome 设置");
+        });
+        NoArgSupplier second = (NoArgSupplier) ChromeSettingsPages.titleSupplier(fragmentA, "Chrome settings", () -> {
+            created[0]++;
+            return ChromeSettingsPages.newTitleSupplier(NoArgSupplier.class, "Chrome settings");
+        });
+        NoArgSupplier other = (NoArgSupplier) ChromeSettingsPages.titleSupplier(fragmentB, "模块设置", () -> {
+            created[0]++;
+            return ChromeSettingsPages.newTitleSupplier(NoArgSupplier.class, "模块设置");
+        });
+
+        assertSame(first, second);
+        assertEquals("Chrome settings", first.value);
+        assertNotSame(first, other);
+        assertEquals("模块设置", other.value);
+        assertEquals(2, created[0]);
+    }
 }

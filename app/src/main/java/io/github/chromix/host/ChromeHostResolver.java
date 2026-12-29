@@ -20,17 +20,31 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ChromeHostResolver {
     private static volatile boolean ready;
     private static volatile boolean capacityDetected;
+    private static volatile boolean siteSearchDetected;
     private static volatile Map<String, AccessibleObject> bindings = Map.of();
+    private static volatile Map<String, JniBinding> jniBindings = Map.of();
+    private static volatile int[] siteSearchCtorOrder = new int[0];
     private static volatile Map<String, String> failures = Map.of();
     private static volatile Map<String, Integer> themeAttrs = Map.of();
     private static volatile String hostPackage = "";
     private static final Set<String> reported = ConcurrentHashMap.newKeySet();
     private ChromeHostResolver() { }
 
+    public record JniBinding(Method method, int switchNum) {}
+
     public static boolean ready() { return ready; }
     static boolean capacityDetected() { return capacityDetected; }
+    static boolean siteSearchDetected() { return siteSearchDetected; }
     static boolean stableChrome() { return ChromixPolicy.PACKAGE.equals(hostPackage); }
-    public static boolean has(String key) { return bindings.containsKey(key); }
+    public static boolean has(String key) { return bindings.containsKey(key) || jniBindings.containsKey(key); }
+    public static JniBinding requireJni(String key) {
+        JniBinding found = jniBindings.get(key);
+        if (found != null) return found;
+        String reason = ready ? failures.getOrDefault(key, "Unavailable") : "Preparing";
+        if (reported.add(key + ":" + reason)) HookInstaller.log("HOST_JNI_UNAVAILABLE key=" + key + " reason=" + reason);
+        throw new IllegalStateException("Chrome JNI 入口不可用：" + key + " (" + reason + ")");
+    }
+    public static int[] siteSearchCtorOrder() { return siteSearchCtorOrder; }
     public static int themeAttr(Context host, String name) {
         if (host == null || name == null || hostPackage.isEmpty() || !hostPackage.equals(host.getPackageName())) {
             return 0;
@@ -42,6 +56,11 @@ public final class ChromeHostResolver {
         CachedState state = HookCache.open(context).current();
         return state != null && state.dex().members().containsKey("ntp_under_limit")
                 && NtpCapacity.current(new File(context.getApplicationInfo().sourceDir), state.capacityBuild());
+    }
+    static boolean siteSearchReady(Context context) throws Exception {
+        CachedState state = HookCache.open(context).current();
+        return state != null && state.dex().members().containsKey("site_search_flag_enabled")
+                && NtpCapacity.current(new File(context.getApplicationInfo().sourceDir), state.siteSearchBuild());
     }
 
     static String homepage(Context context) {
@@ -102,41 +121,54 @@ public final class ChromeHostResolver {
         hostPackage = context.getPackageName();
         ReloadWorkers.thread(() -> {
             Map<String, AccessibleObject> methods = new LinkedHashMap<>();
+            Map<String, JniBinding> resolvedJni = new LinkedHashMap<>();
+            int[] resolvedCtorOrder = new int[0];
             Map<String, String> errors = new LinkedHashMap<>();
             Map<String, Integer> resolvedTheme = Map.of();
             try {
                 HookCache cache = HookCache.open(context);
                 CachedState state = cache.current();
-                boolean cached = state != null && bindAll(state.dex(), loader, methods, errors, true);
+                boolean cached = state != null && bindAll(state.dex(), loader, methods, resolvedJni, errors, true);
                 File base = new File(context.getApplicationInfo().sourceDir);
-                boolean refresh = !cached || state.capacityBuild() == null
-                        || (!state.capacityBuild().isEmpty() && !NtpCapacity.current(base, state.capacityBuild()));
+                boolean refresh = !cached || state.capacityBuild() == null || state.siteSearchBuild() == null
+                        || (!state.capacityBuild().isEmpty() && !NtpCapacity.current(base, state.capacityBuild()))
+                        || (!state.siteSearchBuild().isEmpty() && !NtpCapacity.current(base, state.siteSearchBuild()));
                 String fingerprint = cache.fastKey;
                 if (refresh) {
                     fingerprint = HookCache.fingerprint(cache.apks);
                     if (!cached) {
                         state = cache.byContent(fingerprint);
-                        cached = state != null && bindAll(state.dex(), loader, methods, errors, true);
+                        cached = state != null && bindAll(state.dex(), loader, methods, resolvedJni, errors, true);
                     }
                     if (!cached) {
                         state = new CachedState(ChromeDexIndex.scan(cache.apks), ChromeThemeAttrs.scan(cache.apks));
-                        bindAll(state.dex(), loader, methods, errors, false);
+                        bindAll(state.dex(), loader, methods, resolvedJni, errors, false);
                     }
-                    String capacity = stableChrome() && methods.containsKey("ntp_under_limit") ? NtpCapacity.scan(base) : "";
-                    state = new CachedState(state.dex(), state.themeAttrs(), capacity);
+                    boolean needCapacity = stableChrome() && methods.containsKey("ntp_under_limit");
+                    boolean needSiteSearch = stableChrome() && methods.containsKey("site_search_flag_enabled");
+                    NtpCapacity.ScanResult elf = (needCapacity || needSiteSearch) ? NtpCapacity.scanAll(base) : NtpCapacity.ScanResult.EMPTY;
+                    String capacity = needCapacity ? elf.capacityBuild() : "";
+                    String siteSearch = needSiteSearch ? elf.siteSearchBuild() : "";
+                    state = new CachedState(state.dex(), state.themeAttrs(), capacity, siteSearch);
                     cache.publish(fingerprint, state);
                 }
+                resolvedCtorOrder = parseCtorOrder(state.dex().siteSearchCtorOrder());
                 resolvedTheme = state.themeAttrs();
                 String build = state.capacityBuild();
-                capacityDetected = !build.isEmpty() && methods.containsKey("ntp_under_limit");
+                String ssBuild = state.siteSearchBuild();
+                capacityDetected = build != null && !build.isEmpty() && methods.containsKey("ntp_under_limit");
+                siteSearchDetected = ssBuild != null && !ssBuild.isEmpty() && methods.containsKey("site_search_flag_enabled");
                 HookInstaller.log("HOST_RESOLVE source=" + (cached ? "cache" : "dex") + " available=" + methods.size()
-                        + " unavailable=" + errors.keySet() + " themeAttrs=" + resolvedTheme.size()
-                        + " apk=" + fingerprint.substring(0, 12));
+                        + " jni=" + resolvedJni.size() + " unavailable=" + errors.keySet()
+                        + " themeAttrs=" + resolvedTheme.size() + " apk=" + fingerprint.substring(0, 12));
             } catch (Exception | LinkageError error) {
                 for (String key : ChromeDexIndex.KEYS) errors.putIfAbsent(key, error.getClass().getSimpleName());
+                for (String key : ChromeDexSearchEngines.JNI_KEYS) errors.putIfAbsent(key, error.getClass().getSimpleName());
                 HookInstaller.log("HOST_RESOLVE_FAILED type=" + error.getClass().getName());
             } finally {
-                bindings = Map.copyOf(methods); failures = Map.copyOf(errors); themeAttrs = Map.copyOf(resolvedTheme);
+                bindings = Map.copyOf(methods); jniBindings = Map.copyOf(resolvedJni);
+                siteSearchCtorOrder = resolvedCtorOrder;
+                failures = Map.copyOf(errors); themeAttrs = Map.copyOf(resolvedTheme);
                 new Handler(Looper.getMainLooper()).post(() -> {
                     ready = true;
                     complete.run();
@@ -145,6 +177,7 @@ public final class ChromeHostResolver {
         }, "Chrome-host-resolver").start();
     }
     public static Method require(String key) { return (Method) binding(key); }
+    public static java.lang.reflect.Constructor<?> requireConstructor(String key) { return (java.lang.reflect.Constructor<?>) binding(key); }
     public static Field requireField(String key) { return (Field) binding(key); }
     public static Object get(String key, Object receiver) {
         try { return requireField(key).get(receiver); }
@@ -167,8 +200,10 @@ public final class ChromeHostResolver {
         catch (ReflectiveOperationException failure) { throw new HostReflection.Failure(failure); }
     }
     private static boolean bindAll(ChromeDexIndex.Result result, ClassLoader loader,
-                                   Map<String, AccessibleObject> methods, Map<String, String> errors, boolean fromCache) {
+                                   Map<String, AccessibleObject> methods, Map<String, JniBinding> jni,
+                                   Map<String, String> errors, boolean fromCache) {
         methods.clear();
+        jni.clear();
         errors.clear();
         for (var entry : result.members().entrySet()) {
             try { methods.put(entry.getKey(), bind(entry.getValue(), loader)); }
@@ -176,10 +211,35 @@ public final class ChromeHostResolver {
                 errors.put(entry.getKey(), error.getClass().getSimpleName());
             }
         }
+        for (var entry : result.jniTargets().entrySet()) {
+            try {
+                Method m = (Method) bind(entry.getValue().method(), loader);
+                jni.put(entry.getKey(), new JniBinding(m, entry.getValue().switchNum()));
+            } catch (ReflectiveOperationException | LinkageError error) {
+                errors.put(entry.getKey(), error.getClass().getSimpleName());
+            }
+        }
         boolean valid = errors.isEmpty();
         errors.putAll(result.failures());
-        if (!valid && fromCache) { methods.clear(); errors.clear(); }
+        if (!valid && fromCache) { methods.clear(); jni.clear(); errors.clear(); }
         return valid;
+    }
+
+    private static int[] parseCtorOrder(String encoded) {
+        if (encoded == null || encoded.isEmpty()) return new int[0];
+        String[] parts = encoded.split(",");
+        if (parts.length != 5) return new int[0];
+        int[] order = new int[5];
+        try {
+            for (int i = 0; i < 5; i++) {
+                int value = Integer.parseInt(parts[i]);
+                if (value < 0 || value >= 5) return new int[0];
+                order[i] = value;
+            }
+            return order;
+        } catch (NumberFormatException ignored) {
+            return new int[0];
+        }
     }
     private static AccessibleObject bind(ChromeDexIndex.Member member, ClassLoader loader) throws ReflectiveOperationException {
         Class<?> owner = type(member.owner(), loader);
@@ -191,6 +251,11 @@ public final class ChromeHostResolver {
         }
         Class<?>[] parameters = new Class<?>[member.parameters().size()];
         for (int i = 0; i < parameters.length; i++) parameters[i] = type(member.parameters().get(i), loader);
+        if ("<init>".equals(member.name())) {
+            java.lang.reflect.Constructor<?> ctor = owner.getDeclaredConstructor(parameters);
+            ctor.setAccessible(true);
+            return ctor;
+        }
         // Exact lookup avoids resolving unrelated Android APIs absent on older devices.
         Method method = HostReflection.declaredMethod(owner, member.name(), parameters);
         if (method.getReturnType() != type(member.result(), loader)
