@@ -234,9 +234,21 @@ final class BridgeTabs {
         if (!CdpClient.reloadTab(id)) throw new BridgeCommandException("刷新标签页失败：" + id);
     }
 
-    static Tab pickAgent() throws BridgeCommandException {
+    static Tab pickAgent(int preferId) throws BridgeCommandException {
         List<Tab> tabs = enumerate(activity(), false);
         if (tabs.isEmpty()) throw new BridgeCommandException("没有可用的标签页");
+        if (preferId > 0) {
+            for (Tab tab : tabs) if (tab.id == preferId) return withDetails(tab);
+        }
+        Tab fallback = null;
+        for (Tab tab : tabs) {
+            String url = "";
+            try { url = ChromeHost.tabUrl(tab.raw); } catch (Throwable ignored) { }
+            boolean injectable = url != null && (url.startsWith("http://") || url.startsWith("https://"));
+            if (injectable && !tab.active) return withDetails(tab);
+            if (fallback == null && injectable) fallback = tab;
+        }
+        if (fallback != null) return withDetails(fallback);
         for (Tab tab : tabs) if (!tab.active) return withDetails(tab);
         return withDetails(tabs.get(0));
     }

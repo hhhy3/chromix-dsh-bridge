@@ -46,7 +46,7 @@ public final class BridgeService {
 
     private final BridgeConfig config;
     private final BridgeHttp http;
-    private final BridgeCommandExecutor executor = new BridgeCommandExecutor();
+    private final BridgeCommandExecutor executor;
     private final ModuleLog log;
     private final Object lock = new Object();
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -71,6 +71,7 @@ public final class BridgeService {
 
     public BridgeService(Context context, ModuleLog log) {
         this.config = new BridgeConfig(context);
+        this.executor = new BridgeCommandExecutor(this.config);
         this.http = new BridgeHttp(config.port());
         this.log = log;
         this.state = config.enabled() ? BridgeStatus.State.WAITING_BRIDGE : BridgeStatus.State.DISABLED;

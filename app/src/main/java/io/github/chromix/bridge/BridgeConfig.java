@@ -14,6 +14,7 @@ final class BridgeConfig {
     private static final String TOKEN = "token";
     private static final String TOKEN_EXPIRES = "token_expires";
     private static final String SID = "sid";
+    private static final String AGENT_TAB = "agent_tab";
 
     private final SharedPreferences prefs;
 
@@ -58,5 +59,13 @@ final class BridgeConfig {
         String generated = "chromix-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         prefs.edit().putString(SID, generated).apply();
         return generated;
+    }
+
+    int agentTab() {
+        return prefs.getInt(AGENT_TAB, 0);
+    }
+
+    void setAgentTab(int id) {
+        prefs.edit().putInt(AGENT_TAB, Math.max(0, id)).apply();
     }
 }

@@ -29,7 +29,13 @@ final class BridgeCommandExecutor {
             + "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final BridgeConfig config;
     private final AtomicInteger agentTabId = new AtomicInteger(0);
+
+    BridgeCommandExecutor(BridgeConfig config) {
+        this.config = config;
+        if (config != null) agentTabId.set(config.agentTab());
+    }
 
     JSONObject execute(String command, JSONObject rawArgs) throws Exception {
         JSONObject args = rawArgs == null ? new JSONObject() : rawArgs;
@@ -157,9 +163,7 @@ final class BridgeCommandExecutor {
         final int closing = id;
         return onMain(() -> {
             BridgeTabs.close(closing);
-            if (agentTabId.compareAndSet(closing, 0)) {
-                // The released agent tab is intentionally not replaced until the next pick.
-            }
+            clearAgent(closing);
             return new JSONObject().put("closed", closing);
         });
     }
@@ -185,6 +189,7 @@ final class BridgeCommandExecutor {
         String op = args.optString("op", "pick");
         if ("release".equals(op)) {
             int old = agentTabId.getAndSet(0);
+            if (config != null) config.setAgentTab(0);
             return new JSONObject().put("ok", true).put("released", old);
         }
         int id;
@@ -192,14 +197,13 @@ final class BridgeCommandExecutor {
             id = args.optInt("tabId", 0);
             if (id <= 0) id = onMain(BridgeTabs::activeId);
         } else {
-            BridgeTabs.Tab tab = onMain(() -> {
-                return BridgeTabs.pickAgent();
-            });
+            BridgeTabs.Tab tab = onMain(() -> BridgeTabs.pickAgent(agentTabId.get()));
             id = tab.id;
         }
         final int chosen = id;
         BridgeTabs.Tab tab = onMain(() -> BridgeTabs.find(chosen));
         agentTabId.set(chosen);
+        if (config != null) config.setAgentTab(chosen);
         return new JSONObject().put("ok", true).put("tabId", chosen)
                 .put("url", tab.url).put("title", tab.title).put("active", tab.active);
     }
@@ -565,6 +569,7 @@ final class BridgeCommandExecutor {
                 return agent;
             } catch (Exception ignored) {
                 agentTabId.compareAndSet(agent, 0);
+                if (config != null) config.setAgentTab(0);
             }
         }
         return onMain(BridgeTabs::activeId);
@@ -576,6 +581,10 @@ final class BridgeCommandExecutor {
         } catch (Exception failure) {
             return false;
         }
+    }
+
+    private void clearAgent(int id) {
+        if (id != 0 && agentTabId.compareAndSet(id, 0) && config != null) config.setAgentTab(0);
     }
 
     private <T> T onMain(Callable<T> task) throws Exception {
