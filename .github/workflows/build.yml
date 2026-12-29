@@ -57,7 +57,6 @@ jobs:
       release_mode: ${{ steps.release_meta.outputs.mode }}
       release_tag: ${{ steps.release_meta.outputs.tag }}
       release_version_name: ${{ steps.release_meta.outputs.version_name }}
-      release_artifact_name: ${{ steps.artifacts.outputs.release_artifact_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -313,10 +312,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Resolve release artifact name
+        id: meta
+        env:
+          RELEASE_MODE: ${{ needs.android-build.outputs.release_mode }}
+          BUILD_VERSION_NAME: ${{ needs.android-build.outputs.release_version_name }}
+        run: |
+          if [ "${RELEASE_MODE}" = "prerelease" ]; then
+            echo "artifact_name=chromix-${BUILD_VERSION_NAME}-prerelease-apks" >> "$GITHUB_OUTPUT"
+          else
+            echo "artifact_name=chromix-${BUILD_VERSION_NAME}-release-apk" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download Release APK artifact
         uses: actions/download-artifact@v7
         with:
-          name: ${{ needs.android-build.outputs.release_artifact_name }}
+          name: ${{ steps.meta.outputs.artifact_name }}
           path: release-dist
 
       - name: Prepare release notes header
