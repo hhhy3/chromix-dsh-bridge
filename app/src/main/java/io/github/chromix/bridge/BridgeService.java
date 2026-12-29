@@ -49,6 +49,8 @@ public final class BridgeService {
     private final BridgeCommandExecutor executor;
     private final ModuleLog log;
     private final Object lock = new Object();
+    private final Object sleepLock = new Object();
+    private volatile boolean wakeRequested;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final Map<String, JSONObject> recent = new LinkedHashMap<String, JSONObject>(RECENT_LIMIT + 1, 0.75f, false) {
         @Override
@@ -119,6 +121,15 @@ public final class BridgeService {
 
     public void stop() {
         running.set(false);
+    }
+
+    /** Called when Chrome comes back to the foreground: skip any backoff and poll again now. */
+    public void wakeUp() {
+        synchronized (sleepLock) {
+            wakeRequested = true;
+            sleepLock.notifyAll();
+        }
+        http.abort();
     }
 
     /** Manual pairing from the Chromix settings page. */
@@ -416,11 +427,17 @@ public final class BridgeService {
 
     private long sleep(long current, long max) {
         long next = Math.min(Math.max(current * 2, 1000L), max);
-        try {
-            Thread.sleep(Math.min(current, max));
-        } catch (InterruptedException failure) {
-            Thread.currentThread().interrupt();
-            running.set(false);
+        long delay = Math.min(current, max);
+        synchronized (sleepLock) {
+            if (!wakeRequested) {
+                try {
+                    sleepLock.wait(delay);
+                } catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    running.set(false);
+                }
+            }
+            wakeRequested = false;
         }
         return next;
     }

@@ -59,6 +59,10 @@ public final class ChromeUiHooks {
                 if (a.getClass().getName().endsWith("ChromeTabbedActivity")) {
                     lastTabbed = new java.lang.ref.WeakReference<>(a);
                 }
+                try {
+                    io.github.chromix.bridge.BridgeService bridge = io.github.chromix.bridge.BridgeService.current();
+                    if (bridge != null) bridge.wakeUp();
+                } catch (Throwable ignored) { }
                 safely(() -> NtpShortcutsPolicy.resumed(a));
                 safely(() -> { adblock.observeActivity(a); engine.observeActivity(a); });
                 safely(() -> ui.consumeExternalLaunch(a));

@@ -2,6 +2,7 @@ package io.github.chromix;
 
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.bridge.BridgeService;
+import io.github.chromix.bridge.SystemUiWake;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.ui.ChromeUiHooks;
 import io.github.chromix.ui.ModuleStrings;
@@ -69,13 +70,15 @@ public final class ChromixModule extends XposedModule {
     private final WeakHashMap<Object, PendingDocument> pendingDocuments = new WeakHashMap<>();
 
     private boolean targetProcess;
+    private boolean systemUiProcess;
     private final AtomicBoolean packageReady = new AtomicBoolean();
     private final AtomicBoolean attached = new AtomicBoolean();
     private volatile HookHandle attachHook;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         targetProcess = ChromixPolicy.isBrowser(param.getProcessName());
-        if (!targetProcess) return;
+        systemUiProcess = ChromixPolicy.isSystemUi(param.getProcessName());
+        if (!targetProcess && !systemUiProcess) return;
         HookInstaller.initialize(this);
         HookStatus.runtime(getFrameworkName(), getFrameworkVersion(), getApiVersion(),
                 BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, param.getProcessName(), Process.myPid());
@@ -84,6 +87,12 @@ public final class ChromixModule extends XposedModule {
     }
 
     @Override public void onPackageReady(PackageReadyParam param) {
+        if (systemUiProcess) {
+            if (!param.isFirstPackage() || !ChromixPolicy.isSystemUi(param.getPackageName())
+                    || !packageReady.compareAndSet(false, true)) return;
+            installSystemUiWake();
+            return;
+        }
         if (!targetProcess || !param.isFirstPackage() || !ChromixPolicy.isBrowser(param.getPackageName())
                 || !packageReady.compareAndSet(false, true)) return;
         attachHook = HookInstaller.find(Application.class, "attach", Context.class,
@@ -117,6 +126,28 @@ public final class ChromixModule extends XposedModule {
                         }
                     }
                 });
+    }
+
+    private void installSystemUiWake() {
+        try {
+            HookInstaller.find(Application.class, "attach", Context.class,
+                    new HookInstaller.Callback("systemui_attach") {
+                        @Override protected void afterCall(HookInstaller.Call hook) {
+                            if (hook.hasThrowable()) return;
+                            try {
+                                if (hook.thisObject instanceof Application app) {
+                                    SystemUiWake.install(app);
+                                    log("SYSTEMUI_WAKE_READY");
+                                }
+                            } catch (Throwable failure) {
+                                log("SYSTEMUI_WAKE_FAILED type=" + failure.getClass().getName());
+                            }
+                        }
+                    });
+            log("SYSTEMUI_WAKE_HOOKED");
+        } catch (Throwable failure) {
+            log("SYSTEMUI_WAKE_HOOK_FAILED type=" + failure.getClass().getName());
+        }
     }
 
     private int chromeMajor;

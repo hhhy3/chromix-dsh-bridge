@@ -45,6 +45,7 @@ final class BridgeHttp {
     }
 
     private final int port;
+    private volatile Socket activeSocket;
 
     BridgeHttp(int port) {
         this.port = port > 0 && port < 65536 ? port : 8790;
@@ -62,7 +63,9 @@ final class BridgeHttp {
                              String origin, int timeoutMs) throws IOException {
         int timeout = Math.max(1000, timeoutMs);
         byte[] payload = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
-        try (Socket socket = new Socket()) {
+        Socket active = new Socket();
+        activeSocket = active;
+        try (Socket socket = active) {
             socket.connect(new InetSocketAddress("127.0.0.1", port), Math.min(timeout, 2500));
             socket.setSoTimeout(timeout);
             OutputStream out = socket.getOutputStream();
@@ -87,7 +90,15 @@ final class BridgeHttp {
             if (payload != null) out.write(payload);
             out.flush();
             return read(socket.getInputStream());
+        } finally {
+            if (activeSocket == active) activeSocket = null;
         }
+    }
+
+    /** Closes an in-flight request so a wake-up can restart the poll loop immediately. */
+    void abort() {
+        Socket socket = activeSocket;
+        if (socket != null) try { socket.close(); } catch (IOException ignored) { }
     }
 
     private static Response read(InputStream input) throws IOException {
