@@ -3,6 +3,7 @@ package io.github.chromix;
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.bridge.BridgeService;
 import io.github.chromix.bridge.DshGoWake;
+import io.github.chromix.bridge.SystemServerBackgroundAllow;
 import io.github.chromix.bridge.SystemServerFreeform;
 import io.github.chromix.bridge.SystemUiWake;
 import io.github.chromix.core.RemoteUrls;
@@ -102,6 +103,13 @@ public final class ChromixModule extends XposedModule {
             }
         } catch (Throwable failure) {
             Log.e(TAG, "SYSTEM_FREEFORM_FAILED", failure);
+        }
+        try {
+            if (SystemServerBackgroundAllow.install(this, param.getClassLoader())) {
+                Log.i(TAG, "SYSTEM_BACKGROUND_ALLOW_HOOKED");
+            }
+        } catch (Throwable failure) {
+            Log.e(TAG, "SYSTEM_BACKGROUND_ALLOW_FAILED", failure);
         }
     }
 
