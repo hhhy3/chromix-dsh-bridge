@@ -98,18 +98,18 @@ public final class ChromixModule extends XposedModule {
 
     @Override public void onSystemServerStarting(SystemServerStartingParam param) {
         try {
-            if (SystemServerFreeform.install(this, param.getClassLoader())) {
-                Log.i(TAG, "SYSTEM_FREEFORM_HOOKED");
-            }
-        } catch (Throwable failure) {
-            Log.e(TAG, "SYSTEM_FREEFORM_FAILED", failure);
-        }
-        try {
             if (SystemServerBackgroundAllow.install(this, param.getClassLoader())) {
                 Log.i(TAG, "SYSTEM_BACKGROUND_ALLOW_HOOKED");
             }
         } catch (Throwable failure) {
             Log.e(TAG, "SYSTEM_BACKGROUND_ALLOW_FAILED", failure);
+        }
+        try {
+            if (SystemServerFreeform.install(this, param.getClassLoader())) {
+                Log.i(TAG, "SYSTEM_FREEFORM_HOOKED");
+            }
+        } catch (Throwable failure) {
+            Log.e(TAG, "SYSTEM_FREEFORM_FAILED", failure);
         }
     }
 

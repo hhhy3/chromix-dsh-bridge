@@ -33,6 +33,7 @@ public final class SystemServerBackgroundAllow {
         synchronized (SystemServerBackgroundAllow.class) {
             if (installed) return true;
             int count = 0;
+            deoptimizeBalCaller(api, loader);
             try {
                 count += installAosp(api, loader);
             } catch (Throwable failure) {
@@ -116,6 +117,24 @@ public final class SystemServerBackgroundAllow {
             }
         }
         return count;
+    }
+
+    /**
+     * The background checks live below ActivityStarter.executeRequest. Deoptimize
+     * that caller so its compiled body cannot keep an inlined copy of the checks
+     * and bypass our callbacks.
+     */
+    private static void deoptimizeBalCaller(XposedInterface api, ClassLoader loader) {
+        try {
+            Class<?> starter = Class.forName("com.android.server.wm.ActivityStarter", false, loader);
+            Class<?> request = Class.forName("com.android.server.wm.ActivityStarter$Request", false, loader);
+            Method execute = starter.getDeclaredMethod("executeRequest", request);
+            if (!api.deoptimize(execute)) {
+                Log.i(TAG, "deoptimize returned false: ActivityStarter#executeRequest");
+            }
+        } catch (Throwable failure) {
+            Log.w(TAG, "ActivityStarter deoptimize failed: " + failure.getClass().getSimpleName());
+        }
     }
 
     private static int installMiui(XposedInterface api, ClassLoader loader, String className) {
