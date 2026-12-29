@@ -24,8 +24,8 @@ final class BridgeSearch {
     private BridgeSearch() { }
 
     static JSONObject historySearch(Context context, JSONObject args) throws Exception {
-        String query = args.optString("q", "");
-        int max = Math.max(1, Math.min(args.optInt("max", 30), 200));
+        String query = BridgeSearchArgs.query(args);
+        int max = BridgeSearchArgs.max(args, 30, 200);
         File database = profileFile(context, "History");
         if (database == null) throw new BridgeCommandException("找不到 Chrome 历史记录数据库"
                 + "（" + profileRoot(context).getAbsolutePath() + "）");
@@ -61,8 +61,8 @@ final class BridgeSearch {
     }
 
     static JSONObject bookmarksSearch(Context context, JSONObject args) throws Exception {
-        String query = args.optString("q", "");
-        int max = Math.max(1, Math.min(args.optInt("max", 30), 100));
+        String query = BridgeSearchArgs.query(args);
+        int max = BridgeSearchArgs.max(args, 30, 100);
         List<File> candidates = new ArrayList<>();
         for (String name : BOOKMARK_FILES) {
             File candidate = profileFile(context, name);
