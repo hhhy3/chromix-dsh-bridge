@@ -19,6 +19,8 @@ import java.util.List;
 /** Read-only Chrome history and bookmarks lookups for the bridge. */
 final class BridgeSearch {
     private static final long WEBKIT_EPOCH_OFFSET_MS = 11644473600000L;
+    /** Newer Android Chrome stores bookmarks in AccountBookmarks; older builds use Bookmarks. */
+    private static final String[] BOOKMARK_FILES = {"AccountBookmarks", "Bookmarks"};
 
     private BridgeSearch() { }
 
@@ -62,39 +64,51 @@ final class BridgeSearch {
     static JSONObject bookmarksSearch(Context context, JSONObject args) throws Exception {
         String query = args.optString("q", "");
         int max = Math.max(1, Math.min(args.optInt("max", 30), 100));
-        File bookmarks = profileFile(context, "Bookmarks");
-        if (bookmarks == null) {
+        List<File> candidates = new ArrayList<>();
+        for (String name : BOOKMARK_FILES) {
+            File candidate = profileFile(context, name);
+            if (candidate != null) candidates.add(candidate);
+        }
+        if (candidates.isEmpty()) {
             String probe = probeBookmarkCandidates(context);
             BridgeDiag.info("bookmarks probe" + probe);
             throw new BridgeCommandException("找不到 Chrome 书签文件（"
                     + profileRoot(context).getAbsolutePath() + "）" + probe
                     + " files:" + inventory(context, 1400));
         }
-        try {
-            JSONObject root = new JSONObject(readUtf8(bookmarks));
-            JSONObject roots = root.optJSONObject("roots");
-            List<JSONObject> all = new ArrayList<>();
-            if (roots != null) {
-                java.util.Iterator<String> keys = roots.keys();
-                while (keys.hasNext()) collectBookmarks(roots.opt(keys.next()), all);
+        Exception lastFailure = null;
+        for (File bookmarks : candidates) {
+            try {
+                return searchBookmarkFile(bookmarks, query, max);
+            } catch (Exception failure) {
+                lastFailure = failure;
+                BridgeDiag.warn("bookmarks " + bookmarks.getName() + " unreadable: " + message(failure));
             }
-            if (!query.isEmpty()) {
-                String needle = query.toLowerCase(java.util.Locale.ROOT);
-                all.removeIf(item -> !item.optString("title").toLowerCase(java.util.Locale.ROOT).contains(needle)
-                        && !item.optString("url").toLowerCase(java.util.Locale.ROOT).contains(needle));
-            }
-            all.sort(Comparator.comparingLong((JSONObject item) -> item.optLong("_added", 0)).reversed());
-            JSONArray items = new JSONArray();
-            for (int i = 0; i < all.size() && i < max; i++) {
-                JSONObject item = all.get(i);
-                item.remove("_added");
-                items.put(item);
-            }
-            BridgeDiag.info("bookmarks.search path=" + bookmarks.getAbsolutePath() + " count=" + items.length());
-            return new JSONObject().put("count", items.length()).put("items", items);
-        } catch (Exception failure) {
-            throw new BridgeCommandException("读取 Chrome 书签失败：" + message(failure), failure);
         }
+        throw new BridgeCommandException("读取 Chrome 书签失败：" + message(lastFailure), lastFailure);
+    }
+
+    private static JSONObject searchBookmarkFile(File bookmarks, String query, int max) throws Exception {
+        JSONObject root = new JSONObject(readUtf8(bookmarks));
+        JSONObject roots = root.optJSONObject("roots");
+        if (roots == null) throw new BridgeCommandException("书签文件没有 roots：" + bookmarks.getName());
+        List<JSONObject> all = new ArrayList<>();
+        java.util.Iterator<String> keys = roots.keys();
+        while (keys.hasNext()) collectBookmarks(roots.opt(keys.next()), all);
+        if (!query.isEmpty()) {
+            String needle = query.toLowerCase(java.util.Locale.ROOT);
+            all.removeIf(item -> !item.optString("title").toLowerCase(java.util.Locale.ROOT).contains(needle)
+                    && !item.optString("url").toLowerCase(java.util.Locale.ROOT).contains(needle));
+        }
+        all.sort(Comparator.comparingLong((JSONObject item) -> item.optLong("_added", 0)).reversed());
+        JSONArray items = new JSONArray();
+        for (int i = 0; i < all.size() && i < max; i++) {
+            JSONObject item = all.get(i);
+            item.remove("_added");
+            items.put(item);
+        }
+        BridgeDiag.info("bookmarks.search path=" + bookmarks.getAbsolutePath() + " count=" + items.length());
+        return new JSONObject().put("count", items.length()).put("items", items);
     }
 
     private static void collectBookmarks(Object nodeValue, List<JSONObject> out) {
