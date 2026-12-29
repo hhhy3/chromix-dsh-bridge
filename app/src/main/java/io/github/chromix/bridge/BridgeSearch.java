@@ -64,7 +64,7 @@ final class BridgeSearch {
         int max = Math.max(1, Math.min(args.optInt("max", 30), 100));
         File bookmarks = profileFile(context, "Bookmarks");
         if (bookmarks == null) throw new BridgeCommandException("找不到 Chrome 书签文件"
-                + "（" + profileRoot(context).getAbsolutePath() + "）");
+                + "（" + profileRoot(context).getAbsolutePath() + "）" + inventory(context));
         try {
             JSONObject root = new JSONObject(readUtf8(bookmarks));
             JSONObject roots = root.optJSONObject("roots");
@@ -132,6 +132,26 @@ final class BridgeSearch {
         if (data.isDirectory()) return data;
         // Context.getDir prepends "app_": getDir("chrome") == <dataDir>/app_chrome.
         return context.getDir("chrome", Context.MODE_PRIVATE);
+    }
+
+    private static String inventory(Context context) {
+        StringBuilder out = new StringBuilder(" [");
+        scanNames(profileRoot(context), 0, out);
+        out.append(']');
+        return out.length() > 4000 ? out.substring(0, 4000) : out.toString();
+    }
+
+    private static void scanNames(File dir, int depth, StringBuilder out) {
+        if (depth > 3 || out.length() > 3800) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            out.append(file.getName());
+            if (file.isDirectory()) out.append('/');
+            else out.append('(').append(file.length()).append(')');
+            out.append(';');
+            if (file.isDirectory()) scanNames(file, depth + 1, out);
+        }
     }
 
     private static String readUtf8(File file) throws Exception {
