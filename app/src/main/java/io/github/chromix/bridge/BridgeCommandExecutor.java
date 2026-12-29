@@ -2,6 +2,7 @@
 package io.github.chromix.bridge;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -30,10 +31,12 @@ final class BridgeCommandExecutor {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final BridgeConfig config;
+    private final Context context;
     private final AtomicInteger agentTabId = new AtomicInteger(0);
 
-    BridgeCommandExecutor(BridgeConfig config) {
+    BridgeCommandExecutor(BridgeConfig config, Context context) {
         this.config = config;
+        this.context = context;
         if (config != null) agentTabId.set(config.agentTab());
     }
 
@@ -84,8 +87,8 @@ final class BridgeCommandExecutor {
             case "net.fetch": return netFetch(args);
             case "diag.log": return BridgeDiag.read(args.optInt("limit", 80));
             case "diag.clear": return BridgeDiag.clear();
-            case "history.search", "bookmarks.search":
-                throw new BridgeCommandException("Android Chrome 版暂不支持 " + command);
+            case "history.search": return BridgeSearch.historySearch(context, args);
+            case "bookmarks.search": return BridgeSearch.bookmarksSearch(context, args);
             default:
                 throw new BridgeCommandException("未知桥接命令：" + command);
         }

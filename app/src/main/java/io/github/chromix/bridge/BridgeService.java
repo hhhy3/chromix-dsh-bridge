@@ -71,7 +71,7 @@ public final class BridgeService {
 
     public BridgeService(Context context, ModuleLog log) {
         this.config = new BridgeConfig(context);
-        this.executor = new BridgeCommandExecutor(this.config);
+        this.executor = new BridgeCommandExecutor(this.config, context);
         this.http = new BridgeHttp(config.port());
         this.log = log;
         this.state = config.enabled() ? BridgeStatus.State.WAITING_BRIDGE : BridgeStatus.State.DISABLED;
