@@ -34,10 +34,10 @@ final class BridgeSearch {
         try {
             db = SQLiteDatabase.openDatabase(database.getAbsolutePath(), null,
                     SQLiteDatabase.OPEN_READONLY);
-            String pattern = "%" + query + "%";
+            String pattern = BridgeSearchArgs.likePattern(query);
             cursor = db.rawQuery(
                     "SELECT url, title, last_visit_time, visit_count FROM urls "
-                            + "WHERE title LIKE ? OR url LIKE ? "
+                            + "WHERE title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' "
                             + "ORDER BY last_visit_time DESC LIMIT ?",
                     new String[]{pattern, pattern, String.valueOf(max)});
             JSONArray items = new JSONArray();
@@ -69,11 +69,8 @@ final class BridgeSearch {
             if (candidate != null) candidates.add(candidate);
         }
         if (candidates.isEmpty()) {
-            String probe = probeBookmarkCandidates(context);
-            BridgeDiag.info("bookmarks probe" + probe);
             throw new BridgeCommandException("找不到 Chrome 书签文件（"
-                    + profileRoot(context).getAbsolutePath() + "）" + probe
-                    + " files:" + inventory(context, 1400));
+                    + profileRoot(context).getAbsolutePath() + "）");
         }
         Exception lastFailure = null;
         for (File bookmarks : candidates) {
@@ -112,53 +109,6 @@ final class BridgeSearch {
         if (data.isDirectory()) return data;
         // Context.getDir prepends "app_": getDir("chrome") == <dataDir>/app_chrome.
         return context.getDir("chrome", Context.MODE_PRIVATE);
-    }
-
-    private static String inventory(Context context, int limit) {
-        StringBuilder out = new StringBuilder(" [");
-        scanNames(profileRoot(context), 0, out);
-        out.append(']');
-        return out.length() > limit ? out.substring(0, limit) + "…" : out.toString();
-    }
-
-    private static void scanNames(File dir, int depth, StringBuilder out) {
-        if (depth > 3 || out.length() > 3800) return;
-        File[] files = dir.listFiles();
-        if (files == null) return;
-        for (File file : files) {
-            out.append(file.getName());
-            if (file.isDirectory()) out.append('/');
-            else out.append('(').append(file.length()).append(')');
-            out.append(';');
-            if (file.isDirectory()) scanNames(file, depth + 1, out);
-        }
-    }
-
-    private static String probeBookmarkCandidates(Context context) {
-        File defaultDir = new File(profileRoot(context), "Default");
-        StringBuilder out = new StringBuilder(" probe:");
-        for (String name : new String[]{"AccountBookmarks", "EncryptedAccountBookmarks2"}) {
-            File file = new File(defaultDir, name);
-            if (!file.isFile()) continue;
-            out.append(' ').append(name).append('=').append(peek(file)).append(';');
-        }
-        return out.toString();
-    }
-
-    private static String peek(File file) {
-        try (FileInputStream in = new FileInputStream(file)) {
-            byte[] bytes = new byte[96];
-            int read = in.read(bytes);
-            if (read <= 0) return "empty";
-            StringBuilder text = new StringBuilder();
-            for (int i = 0; i < read; i++) {
-                int c = bytes[i] & 0xff;
-                text.append(c >= 32 && c < 127 ? (char) c : '.');
-            }
-            return text.toString();
-        } catch (Exception failure) {
-            return "err:" + message(failure);
-        }
     }
 
     private static String readUtf8(File file) throws Exception {

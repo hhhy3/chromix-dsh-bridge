@@ -18,4 +18,15 @@ final class BridgeSearchArgs {
         if (max <= 0) max = fallback;
         return Math.max(1, Math.min(max, cap));
     }
+
+    /** Escapes SQL LIKE wildcards so a literal query such as "%" or "_" is not treated as a pattern. */
+    static String likePattern(String query) {
+        StringBuilder out = new StringBuilder("%");
+        for (int i = 0; i < query.length(); i++) {
+            char c = query.charAt(i);
+            if (c == '\\' || c == '%' || c == '_') out.append('\\');
+            out.append(c);
+        }
+        return out.append('%').toString();
+    }
 }

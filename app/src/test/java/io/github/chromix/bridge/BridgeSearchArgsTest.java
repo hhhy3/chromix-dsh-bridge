@@ -20,4 +20,11 @@ public final class BridgeSearchArgsTest {
         assertEquals(30, BridgeSearchArgs.max(new JSONObject().put("max", -5), 30, 200));
         assertEquals(30, BridgeSearchArgs.max(new JSONObject(), 30, 200));
     }
+
+    @Test public void likePatternEscapesWildcards() {
+        assertEquals("%github%", BridgeSearchArgs.likePattern("github"));
+        assertEquals("%100\\%%", BridgeSearchArgs.likePattern("100%"));
+        assertEquals("%a\\_b%", BridgeSearchArgs.likePattern("a_b"));
+        assertEquals("%a\\\\b%", BridgeSearchArgs.likePattern("a\\b"));
+    }
 }
