@@ -14,6 +14,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
+import io.github.chromix.core.ChromixPolicy;
 import io.github.libxposed.api.XposedInterface;
 
 /**
@@ -73,6 +74,7 @@ public final class SystemServerFreeform {
         private final Field intentField;
         private final Field activityOptionsField;
         private final Field activityInfoField;
+        private final Field callingPackageField;
         private final Field callingPidField;
         private final Field callingUidField;
         private final Field serviceField;
@@ -91,9 +93,10 @@ public final class SystemServerFreeform {
             intentField = field(request, "intent");
             activityOptionsField = field(request, "activityOptions");
             activityInfoField = field(request, "activityInfo");
+            callingPackageField = field(request, "callingPackage");
             callingPidField = field(request, "callingPid");
             callingUidField = field(request, "callingUid");
-            if (intentField == null || activityOptionsField == null) {
+            if (intentField == null || activityOptionsField == null || callingPackageField == null) {
                 throw new NoSuchFieldException("ActivityStarter.Request fields");
             }
             serviceField = field(starter, "mService");
@@ -133,6 +136,8 @@ public final class SystemServerFreeform {
             Intent intent = (Intent) intentField.get(request);
             if (intent == null) return;
             if (!intent.getBooleanExtra(WakeProtocol.EXTRA_OPEN_FREEFORM, false)) return;
+            Object caller = callingPackageField.get(request);
+            if (!ChromixPolicy.DSH_GO.equals(caller)) return;
             intent.removeExtra(WakeProtocol.EXTRA_OPEN_FREEFORM);
             String target = targetPackage(intent, request);
             if (!WakeProtocol.CHROME_PACKAGE.equals(target)) return;

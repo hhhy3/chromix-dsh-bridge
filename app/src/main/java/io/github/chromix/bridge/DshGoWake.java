@@ -3,8 +3,10 @@ package io.github.chromix.bridge;
 
 import android.content.Context;
 import android.content.Intent;
+import android.net.Credentials;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.os.Process;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -14,8 +16,8 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Runs inside the DSH Go app process (Chromix LSPosed scope). The browser plugin
- * connects to this abstract Unix socket when the Chrome bridge is frozen and asks
- * us to bring Chrome up. We only start the Activity; the system_server hook is
+ * connects to this abstract Unix socket before browser actions and asks us to
+ * bring Chrome up. We only start the Activity; the system_server hook is
  * responsible for turning that start into a HyperOS freeform launch.
  *
  * The engine and the DSH Go app share the same UID and SELinux domain, so the
@@ -52,6 +54,12 @@ public final class DshGoWake {
             LocalSocket client = null;
             try {
                 client = server.accept();
+                Credentials credentials = client.getPeerCredentials();
+                if (credentials == null || credentials.getUid() != Process.myUid()) {
+                    Log.w(TAG, "rejected peer uid=" + (credentials == null ? -1 : credentials.getUid()));
+                    continue;
+                }
+                client.setSoTimeout(2000);
                 handle(context, client);
             } catch (Throwable failure) {
                 Log.w(TAG, "accept/handle failed: " + failure.getClass().getSimpleName());

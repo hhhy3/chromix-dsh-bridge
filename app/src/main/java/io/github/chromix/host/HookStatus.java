@@ -78,7 +78,6 @@ public final class HookStatus {
     private static final Map<String, Mutable> entries = new LinkedHashMap<>();
     static {
         define("attach", HookStatus.Group.STARTUP, "Application.attach", io.github.chromix.R.string.hook_attach); define("loader", HookStatus.Group.STARTUP, "Chrome 分包初始化", io.github.chromix.R.string.hook_loader);
-        define("systemui_attach", HookStatus.Group.SYSTEM, "SystemUI 小窗唤醒服务", io.github.chromix.R.string.hook_systemui_attach);
         define("dshgo_attach", HookStatus.Group.SYSTEM, "DSH Go 小窗唤醒服务", io.github.chromix.R.string.hook_dshgo_attach);
         define("webrtc_profile", HookStatus.Group.STARTUP, "Chrome 配置文件就绪", io.github.chromix.R.string.hook_webrtc_profile);
         define("document_dom", HookStatus.Group.PAGE, "主文档加载完成", io.github.chromix.R.string.hook_document_dom); define("document_page", HookStatus.Group.PAGE, "主页面切换与恢复", io.github.chromix.R.string.hook_document_page);

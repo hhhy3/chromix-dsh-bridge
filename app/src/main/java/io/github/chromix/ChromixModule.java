@@ -5,7 +5,6 @@ import io.github.chromix.bridge.BridgeService;
 import io.github.chromix.bridge.DshGoWake;
 import io.github.chromix.bridge.SystemServerBackgroundAllow;
 import io.github.chromix.bridge.SystemServerFreeform;
-import io.github.chromix.bridge.SystemUiWake;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.ui.ChromeUiHooks;
 import io.github.chromix.ui.ModuleStrings;
@@ -74,7 +73,6 @@ public final class ChromixModule extends XposedModule {
     private final WeakHashMap<Object, PendingDocument> pendingDocuments = new WeakHashMap<>();
 
     private boolean targetProcess;
-    private boolean systemUiProcess;
     private boolean dshGoProcess;
     private boolean systemServerProcess;
     private final AtomicBoolean packageReady = new AtomicBoolean();
@@ -83,10 +81,9 @@ public final class ChromixModule extends XposedModule {
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         targetProcess = ChromixPolicy.isBrowser(param.getProcessName());
-        systemUiProcess = ChromixPolicy.isSystemUi(param.getProcessName());
         dshGoProcess = ChromixPolicy.isDshGo(param.getProcessName());
         systemServerProcess = param.isSystemServer();
-        if (!targetProcess && !systemUiProcess && !dshGoProcess && !systemServerProcess) return;
+        if (!targetProcess && !dshGoProcess && !systemServerProcess) return;
         HookInstaller.initialize(this);
         if (!systemServerProcess) {
             HookStatus.runtime(getFrameworkName(), getFrameworkVersion(), getApiVersion(),
@@ -114,12 +111,6 @@ public final class ChromixModule extends XposedModule {
     }
 
     @Override public void onPackageReady(PackageReadyParam param) {
-        if (systemUiProcess) {
-            if (!param.isFirstPackage() || !ChromixPolicy.isSystemUi(param.getPackageName())
-                    || !packageReady.compareAndSet(false, true)) return;
-            installSystemUiWake();
-            return;
-        }
         if (dshGoProcess) {
             if (!param.isFirstPackage() || !ChromixPolicy.isDshGo(param.getPackageName())
                     || !packageReady.compareAndSet(false, true)) return;
@@ -181,28 +172,6 @@ public final class ChromixModule extends XposedModule {
             log("DSHGO_WAKE_HOOKED");
         } catch (Throwable failure) {
             log("DSHGO_WAKE_HOOK_FAILED type=" + failure.getClass().getName());
-        }
-    }
-
-    private void installSystemUiWake() {
-        try {
-            HookInstaller.find(Application.class, "attach", Context.class,
-                    new HookInstaller.Callback("systemui_attach") {
-                        @Override protected void afterCall(HookInstaller.Call hook) {
-                            if (hook.hasThrowable()) return;
-                            try {
-                                if (hook.thisObject instanceof Application app) {
-                                    SystemUiWake.install(app);
-                                    log("SYSTEMUI_WAKE_READY");
-                                }
-                            } catch (Throwable failure) {
-                                log("SYSTEMUI_WAKE_FAILED type=" + failure.getClass().getName());
-                            }
-                        }
-                    });
-            log("SYSTEMUI_WAKE_HOOKED");
-        } catch (Throwable failure) {
-            log("SYSTEMUI_WAKE_HOOK_FAILED type=" + failure.getClass().getName());
         }
     }
 
