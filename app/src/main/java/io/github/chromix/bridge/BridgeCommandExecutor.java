@@ -103,8 +103,16 @@ final class BridgeCommandExecutor {
             long entered = System.nanoTime();
             List<BridgeTabs.Tab> tabs = BridgeTabs.list(targets);
             long listed = System.nanoTime();
-            JSONArray list = new JSONArray();
             int agent = agentTabId.get();
+            if (agent > 0) {
+                boolean present = false;
+                for (BridgeTabs.Tab tab : tabs) if (tab.id == agent) { present = true; break; }
+                if (!present) {
+                    clearAgent(agent);
+                    BridgeDiag.warn("agent tab " + agent + " is gone");
+                }
+            }
+            JSONArray list = new JSONArray();
             for (BridgeTabs.Tab tab : tabs) {
                 list.put(new JSONObject()
                         .put("id", tab.id)
@@ -190,20 +198,26 @@ final class BridgeCommandExecutor {
         if ("release".equals(op)) {
             int old = agentTabId.getAndSet(0);
             if (config != null) config.setAgentTab(0);
+            BridgeDiag.info("agent release tab=" + old);
             return new JSONObject().put("ok", true).put("released", old);
         }
         int id;
         if ("use".equals(op)) {
             id = args.optInt("tabId", 0);
             if (id <= 0) id = onMain(BridgeTabs::activeId);
+            final int selected = id;
+            if (!onMain(() -> BridgeTabs.exists(selected))) throw new BridgeCommandException("标签页不存在或已关闭：" + selected);
         } else {
-            BridgeTabs.Tab tab = onMain(() -> BridgeTabs.pickAgent(agentTabId.get()));
+            final int prefer = agentTabId.get();
+            java.util.Map<Integer, io.github.chromix.core.CdpClient.Target> targets = BridgeTabs.targets();
+            BridgeTabs.Tab tab = onMain(() -> BridgeTabs.pickAgent(prefer, targets));
             id = tab.id;
         }
         final int chosen = id;
         BridgeTabs.Tab tab = onMain(() -> BridgeTabs.find(chosen));
         agentTabId.set(chosen);
         if (config != null) config.setAgentTab(chosen);
+        BridgeDiag.info("agent " + op + " tab=" + chosen);
         return new JSONObject().put("ok", true).put("tabId", chosen)
                 .put("url", tab.url).put("title", tab.title).put("active", tab.active);
     }

@@ -235,15 +235,35 @@ final class BridgeTabs {
     }
 
     static Tab pickAgent(int preferId) throws BridgeCommandException {
+        return pickAgent(preferId, targets());
+    }
+
+    static Tab pickAgent(int preferId, Map<Integer, CdpClient.Target> targets) throws BridgeCommandException {
         List<Tab> tabs = enumerate(activity(), false);
         if (tabs.isEmpty()) throw new BridgeCommandException("没有可用的标签页");
         if (preferId > 0) {
             for (Tab tab : tabs) if (tab.id == preferId) return withDetails(tab);
         }
+        if (!targets.isEmpty()) return pickAgentFromTargets(tabs, targets);
         Tab fallback = null;
         for (Tab tab : tabs) {
             String url = "";
             try { url = ChromeHost.tabUrl(tab.raw); } catch (Throwable ignored) { }
+            boolean injectable = url != null && (url.startsWith("http://") || url.startsWith("https://"));
+            if (injectable && !tab.active) return withDetails(tab);
+            if (fallback == null && injectable) fallback = tab;
+        }
+        if (fallback != null) return withDetails(fallback);
+        for (Tab tab : tabs) if (!tab.active) return withDetails(tab);
+        return withDetails(tabs.get(0));
+    }
+
+    private static Tab pickAgentFromTargets(List<Tab> tabs, Map<Integer, CdpClient.Target> targets) {
+        Tab fallback = null;
+        for (Tab tab : tabs) {
+            CdpClient.Target target = targets.get(tab.id);
+            if (target == null) continue;
+            String url = target.url();
             boolean injectable = url != null && (url.startsWith("http://") || url.startsWith("https://"));
             if (injectable && !tab.active) return withDetails(tab);
             if (fallback == null && injectable) fallback = tab;

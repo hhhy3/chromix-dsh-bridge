@@ -15,6 +15,8 @@ final class BridgeConfig {
     private static final String TOKEN_EXPIRES = "token_expires";
     private static final String SID = "sid";
     private static final String AGENT_TAB = "agent_tab";
+    private static final String AGENT_TAB_SESSION = "agent_tab_session";
+    private static final String PROCESS_SESSION = UUID.randomUUID().toString();
 
     private final SharedPreferences prefs;
 
@@ -62,10 +64,12 @@ final class BridgeConfig {
     }
 
     int agentTab() {
+        if (!PROCESS_SESSION.equals(prefs.getString(AGENT_TAB_SESSION, ""))) return 0;
         return prefs.getInt(AGENT_TAB, 0);
     }
 
     void setAgentTab(int id) {
-        prefs.edit().putInt(AGENT_TAB, Math.max(0, id)).apply();
+        prefs.edit().putInt(AGENT_TAB, Math.max(0, id))
+                .putString(AGENT_TAB_SESSION, PROCESS_SESSION).apply();
     }
 }
