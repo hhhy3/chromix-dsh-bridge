@@ -5,8 +5,6 @@ import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Rect;
-import android.net.LocalServerSocket;
-import android.net.LocalSocket;
 import android.os.Bundle;
 import android.util.Log;
 
@@ -14,18 +12,25 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Runs inside the SystemUI process (Chromix LSPosed scope) and provides a tiny local
- * abstract-socket service. dsh-go-browse-use asks it to bring Chrome up in a HyperOS
+ * Runs inside the SystemUI process (Chromix LSPosed scope) and provides a tiny
+ * loopback TCP service. dsh-go-browse-use asks it to bring Chrome up in a HyperOS
  * freeform (small) window when the Chrome bridge is frozen in the background.
+ *
+ * A TCP socket on 127.0.0.1 is used instead of an abstract unix socket because
+ * SELinux denies untrusted_app -> systemui unix_stream_socket connectto.
  *
  * All calls are defensive: SystemUI is a core process and must never crash because of us.
  */
 public final class SystemUiWake {
     private static final String TAG = "ChromixWake";
-    private static final String SOCKET_NAME = "chromix.wake.chrome";
+    private static final int PORT = 38765;
     private static final String CHROME = "com.android.chrome";
     private static final int WINDOWING_MODE_FREEFORM = 5;
     private static final String KEY_WINDOWING_MODE = "android.activity.windowingMode";
@@ -48,28 +53,32 @@ public final class SystemUiWake {
     }
 
     private static void serve(Context context) {
-        LocalServerSocket server;
+        ServerSocket server;
         try {
-            server = new LocalServerSocket(SOCKET_NAME);
+            server = new ServerSocket();
+            server.setReuseAddress(true);
+            server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT));
         } catch (Throwable failure) {
             Log.w(TAG, "listen failed: " + failure.getClass().getSimpleName());
             return;
         }
-        Log.i(TAG, "listening " + SOCKET_NAME);
+        Log.i(TAG, "listening 127.0.0.1:" + PORT);
         while (true) {
-            LocalSocket client = null;
+            Socket client = null;
             try {
                 client = server.accept();
+                client.setSoTimeout(3000);
                 handle(context, client);
             } catch (Throwable failure) {
                 Log.w(TAG, "accept/handle failed: " + failure.getClass().getSimpleName());
+                try { Thread.sleep(200L); } catch (InterruptedException ignored) { }
             } finally {
                 if (client != null) try { client.close(); } catch (Throwable ignored) { }
             }
         }
     }
 
-    private static void handle(Context context, LocalSocket client) throws Exception {
+    private static void handle(Context context, Socket client) throws Exception {
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
         String line = reader.readLine();
