@@ -26,7 +26,8 @@ final class BridgeSearch {
         String query = args.optString("q", "");
         int max = Math.max(1, Math.min(args.optInt("max", 30), 200));
         File database = profileFile(context, "History");
-        if (database == null) throw new BridgeCommandException("找不到 Chrome 历史记录数据库");
+        if (database == null) throw new BridgeCommandException("找不到 Chrome 历史记录数据库"
+                + "（" + context.getDir("app_chrome", Context.MODE_PRIVATE).getAbsolutePath() + "）");
         SQLiteDatabase db = null;
         Cursor cursor = null;
         try {
@@ -48,6 +49,7 @@ final class BridgeSearch {
                 if (visit > 0) item.put("lastVisitTime", visit / 1000 - WEBKIT_EPOCH_OFFSET_MS);
                 items.put(item);
             }
+            BridgeDiag.info("history.search path=" + database.getAbsolutePath() + " count=" + items.length());
             return new JSONObject().put("count", items.length()).put("items", items);
         } catch (Exception failure) {
             throw new BridgeCommandException("读取 Chrome 历史记录失败：" + message(failure), failure);
@@ -61,7 +63,8 @@ final class BridgeSearch {
         String query = args.optString("q", "");
         int max = Math.max(1, Math.min(args.optInt("max", 30), 100));
         File bookmarks = profileFile(context, "Bookmarks");
-        if (bookmarks == null) throw new BridgeCommandException("找不到 Chrome 书签文件");
+        if (bookmarks == null) throw new BridgeCommandException("找不到 Chrome 书签文件"
+                + "（" + context.getDir("app_chrome", Context.MODE_PRIVATE).getAbsolutePath() + "）");
         try {
             JSONObject root = new JSONObject(readUtf8(bookmarks));
             JSONObject roots = root.optJSONObject("roots");
@@ -82,6 +85,7 @@ final class BridgeSearch {
                 item.remove("_added");
                 items.put(item);
             }
+            BridgeDiag.info("bookmarks.search path=" + bookmarks.getAbsolutePath() + " count=" + items.length());
             return new JSONObject().put("count", items.length()).put("items", items);
         } catch (Exception failure) {
             throw new BridgeCommandException("读取 Chrome 书签失败：" + message(failure), failure);
