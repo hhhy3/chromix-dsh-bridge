@@ -64,7 +64,8 @@ final class BridgeSearch {
         int max = Math.max(1, Math.min(args.optInt("max", 30), 100));
         File bookmarks = profileFile(context, "Bookmarks");
         if (bookmarks == null) throw new BridgeCommandException("找不到 Chrome 书签文件"
-                + "（" + profileRoot(context).getAbsolutePath() + "）" + inventory(context));
+                + "（" + profileRoot(context).getAbsolutePath() + "）" + inventory(context)
+                + probeBookmarkCandidates(context));
         try {
             JSONObject root = new JSONObject(readUtf8(bookmarks));
             JSONObject roots = root.optJSONObject("roots");
@@ -151,6 +152,33 @@ final class BridgeSearch {
             else out.append('(').append(file.length()).append(')');
             out.append(';');
             if (file.isDirectory()) scanNames(file, depth + 1, out);
+        }
+    }
+
+    private static String probeBookmarkCandidates(Context context) {
+        File defaultDir = new File(profileRoot(context), "Default");
+        StringBuilder out = new StringBuilder(" probe:");
+        for (String name : new String[]{"AccountBookmarks", "EncryptedAccountBookmarks2"}) {
+            File file = new File(defaultDir, name);
+            if (!file.isFile()) continue;
+            out.append(' ').append(name).append('=').append(peek(file)).append(';');
+        }
+        return out.toString();
+    }
+
+    private static String peek(File file) {
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] bytes = new byte[96];
+            int read = in.read(bytes);
+            if (read <= 0) return "empty";
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < read; i++) {
+                int c = bytes[i] & 0xff;
+                text.append(c >= 32 && c < 127 ? (char) c : '.');
+            }
+            return text.toString();
+        } catch (Exception failure) {
+            return "err:" + message(failure);
         }
     }
 
