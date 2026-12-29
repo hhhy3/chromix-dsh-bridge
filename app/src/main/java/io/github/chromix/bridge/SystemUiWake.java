@@ -33,6 +33,7 @@ public final class SystemUiWake {
     private static final int PORT = 38765;
     private static final String CHROME = "com.android.chrome";
     private static final int WINDOWING_MODE_FREEFORM = 5;
+    private static final int POS_AUTO = -1073741824;
     private static final String KEY_WINDOWING_MODE = "android.activity.windowingMode";
     private static final String KEY_LAUNCH_BOUNDS = "android.activity.launchBounds";
 
@@ -108,7 +109,7 @@ public final class SystemUiWake {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Rect bounds = defaultBounds(context);
-        String how = tryMiuiFreeform(context, intent, bounds);
+        String how = tryMiuiOptions(context, intent);
         if (how == null) how = tryWindowingMode(context, intent, bounds);
         if (how == null) how = tryBundle(context, intent, bounds);
         if (how == null) how = tryPlain(context, intent);
@@ -117,24 +118,103 @@ public final class SystemUiWake {
         return "{\"ok\":true,\"how\":\"" + how + "\"}";
     }
 
-    private static String tryMiuiFreeform(Context context, Intent intent, Rect bounds) {
-        try {
-            Class<?> manager = Class.forName("miui.app.MiuiFreeFormManager", false, context.getClassLoader());
-            for (Method method : manager.getDeclaredMethods()) {
-                if (!"getActivityOptions".equals(method.getName()) || method.getParameterCount() != 4) continue;
-                method.setAccessible(true);
-                Object result = method.invoke(null, context, CHROME, true, false);
-                if (result instanceof ActivityOptions) {
-                    ActivityOptions options = (ActivityOptions) result;
-                    try { options.setLaunchBounds(bounds); } catch (Throwable ignored) { }
-                    context.startActivity(intent, options.toBundle());
-                    return "miui_freeform";
-                }
+    /**
+     * Mirrors the ROM's own mini-window launch. SystemUI is a system app, so the
+     * authority check inside these hidden MIUI helpers passes; a normal third-party
+     * caller would be rejected. Candidate order follows reports from HyperOS 3/4
+     * devices: the 4-argument options factory first, then the 3/5-argument overloads
+     * and finally the raw makeActivityOptions builder.
+     */
+    private static String tryMiuiOptions(Context context, Intent intent) {
+        Object options = null;
+        if (options == null) {
+            options = miuiOptions(context, "miui.app.MiuiFreeFormManager", "getActivityOptions",
+                    new Class<?>[]{Context.class, String.class, boolean.class, boolean.class},
+                    new Object[]{context, CHROME, true, false});
+        }
+        if (options == null) {
+            options = miuiOptions(context, "android.util.MiuiMultiWindowUtils", "getActivityOptions",
+                    new Class<?>[]{Context.class, String.class, boolean.class, boolean.class},
+                    new Object[]{context, CHROME, true, false});
+        }
+        if (options == null) {
+            options = miuiOptions(context, "android.util.MiuiMultiWindowUtils", "getActivityOptions",
+                    new Class<?>[]{Context.class, String.class, boolean.class},
+                    new Object[]{context, CHROME, true});
+        }
+        if (options == null) {
+            options = miuiOptions(context, "miui.app.MiuiFreeFormManager", "getActivityOptions",
+                    new Class<?>[]{Context.class, String.class, boolean.class},
+                    new Object[]{context, CHROME, true});
+        }
+        if (options == null) {
+            options = miuiOptions(context, "android.util.MiuiMultiWindowUtils", "getActivityOptions",
+                    new Class<?>[]{Context.class, String.class, boolean.class, int.class, int.class},
+                    new Object[]{context, CHROME, true, POS_AUTO, POS_AUTO});
+        }
+        if (options == null) {
+            options = miuiOptions(context, "miui.app.MiuiFreeFormManager", "getActivityOptions",
+                    new Class<?>[]{Context.class, String.class, boolean.class, int.class, int.class},
+                    new Object[]{context, CHROME, true, POS_AUTO, POS_AUTO});
+        }
+        if (options == null) {
+            options = miuiOptions(context, "android.util.MiuiMultiWindowUtils", "makeActivityOptions",
+                    new Class<?>[]{Context.class, String.class, int.class, int.class},
+                    new Object[]{context, CHROME, POS_AUTO, POS_AUTO});
+        }
+        if (options == null) return null;
+        Bundle bundle = null;
+        if (options instanceof ActivityOptions) {
+            ActivityOptions activityOptions = (ActivityOptions) options;
+            setFreeformAnimation(activityOptions);
+            try {
+                bundle = activityOptions.toBundle();
+            } catch (Throwable failure) {
+                Log.i(TAG, "miui options bundle failed: " + failure.getClass().getSimpleName());
+                return null;
             }
+        } else if (options instanceof Bundle) {
+            bundle = (Bundle) options;
+            if (bundle.isEmpty()) return null;
+        }
+        if (bundle == null) return null;
+        try {
+            context.startActivity(intent, bundle);
+            return "miui_options";
         } catch (Throwable failure) {
-            Log.i(TAG, "miui_freeform unavailable: " + failure.getClass().getSimpleName());
+            Log.i(TAG, "miui options start failed: " + failure.getClass().getSimpleName());
         }
         return null;
+    }
+
+    private static Object miuiOptions(Context context, String className, String methodName,
+                                      Class<?>[] types, Object[] args) {
+        try {
+            Class<?> type = Class.forName(className, false, context.getClassLoader());
+            Method method = null;
+            try {
+                method = type.getMethod(methodName, types);
+            } catch (NoSuchMethodException missing) {
+                method = type.getDeclaredMethod(methodName, types);
+                method.setAccessible(true);
+            }
+            Object result = method.invoke(null, args);
+            if (result instanceof ActivityOptions) return result;
+            if (result instanceof Bundle) {
+                Bundle bundle = (Bundle) result;
+                return bundle.isEmpty() ? null : bundle;
+            }
+            return null;
+        } catch (Throwable failure) {
+            return null;
+        }
+    }
+
+    private static void setFreeformAnimation(ActivityOptions options) {
+        try {
+            Method method = ActivityOptions.class.getMethod("setFreeformAnimation", boolean.class);
+            method.invoke(options, false);
+        } catch (Throwable ignored) { }
     }
 
     private static String tryWindowingMode(Context context, Intent intent, Rect bounds) {
