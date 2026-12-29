@@ -93,18 +93,18 @@ public final class BridgeService {
         config.setEnabled(enabled);
         if (!enabled) {
             running.set(false);
-            updateStatus(BridgeStatus.State.DISABLED, "桥接已关闭");
+            updateStatus(BridgeStatus.State.DISABLED, "");
             return;
         }
         if (!previous) {
-            updateStatus(BridgeStatus.State.WAITING_BRIDGE, "正在连接 dsh-go 桥接");
+            updateStatus(BridgeStatus.State.WAITING_BRIDGE, "正在连接");
         }
         start();
     }
 
     public void start() {
         if (!config.enabled()) {
-            updateStatus(BridgeStatus.State.DISABLED, "桥接已关闭");
+            updateStatus(BridgeStatus.State.DISABLED, "");
             return;
         }
         synchronized (lock) {
@@ -132,7 +132,7 @@ public final class BridgeService {
                 config.setToken(response.json.optString("token", ""),
                         response.json.optLong("exp", System.currentTimeMillis() + 24 * 60 * 60 * 1000L));
                 paired = Math.max(paired, 1);
-                updateStatus(BridgeStatus.State.CONNECTED, "已配对");
+                updateStatus(BridgeStatus.State.CONNECTED, "配对完成");
                 start();
                 return new PairResult(true, "", 200);
             }
@@ -156,7 +156,7 @@ public final class BridgeService {
             }
             PairResult paired = autoPair();
             if (paired.ok) {
-                updateStatus(BridgeStatus.State.CONNECTED, "已自动配对");
+                updateStatus(BridgeStatus.State.CONNECTED, "自动配对完成");
                 start();
             }
             return paired;
@@ -170,7 +170,7 @@ public final class BridgeService {
         long backoff = 1000L;
         while (running.get() && self == worker) {
             if (!config.enabled()) {
-                updateStatus(BridgeStatus.State.DISABLED, "桥接已关闭");
+                updateStatus(BridgeStatus.State.DISABLED, "");
                 break;
             }
             try {
@@ -181,23 +181,23 @@ public final class BridgeService {
                         health = http.get("/health", null, null, 3000);
                     } catch (IOException failure) {
                         updateStatus(BridgeStatus.State.WAITING_BRIDGE,
-                                "等待 dsh-go 浏览器桥接（127.0.0.1:" + config.port() + "）");
+                                "127.0.0.1:" + config.port());
                         backoff = sleep(backoff, 5000L);
                         continue;
                     }
                     if (health.status != 200 || health.json == null) {
                         updateStatus(BridgeStatus.State.WAITING_BRIDGE,
-                                "等待 dsh-go 浏览器桥接（127.0.0.1:" + config.port() + "）");
+                                "127.0.0.1:" + config.port());
                         backoff = sleep(backoff, 5000L);
                         continue;
                     }
                     updateHealth(health.json);
                     if (health.json.optInt("paired", 0) == 0) {
-                        updateStatus(BridgeStatus.State.AUTO_PAIRING, "桥接没有已配对实例，正在自动配对");
+                        updateStatus(BridgeStatus.State.AUTO_PAIRING, "桥接没有已配对实例");
                         PairResult pairedNow = autoPair();
                         if (pairedNow.ok) {
                             backoff = 1000L;
-                            updateStatus(BridgeStatus.State.CONNECTED, "已自动配对");
+                            updateStatus(BridgeStatus.State.CONNECTED, "自动配对完成");
                             continue;
                         }
                         updateStatus(BridgeStatus.State.WAITING_CODE,
@@ -233,13 +233,13 @@ public final class BridgeService {
                 if (!running.get() || self != worker) break;
                 backoff = 1000L;
                 if (poll.status == 204) {
-                    updateStatus(BridgeStatus.State.CONNECTED, "已连接，等待命令");
+                updateStatus(BridgeStatus.State.CONNECTED, "轮询中");
                     continue;
                 }
                 if (poll.status == 403) {
                     PairResult rotated = rotate();
                     if (rotated.ok) {
-                        updateStatus(BridgeStatus.State.CONNECTED, "令牌已轮换");
+                        updateStatus(BridgeStatus.State.CONNECTED, "令牌已刷新");
                         continue;
                     }
                     config.clearToken();
@@ -272,6 +272,7 @@ public final class BridgeService {
         lastCommand = name;
         lastCommandAt = System.currentTimeMillis();
         publishStatus();
+        long started = System.nanoTime();
         JSONObject response = recent.get(id);
         if (response == null) {
             try {
@@ -300,7 +301,9 @@ public final class BridgeService {
             recent.put(id, compactResponse(response));
         }
         postResult(response);
-        updateStatus(BridgeStatus.State.CONNECTED, "已连接，等待命令");
+        BridgeDiag.info("cmd " + name + " ok=" + response.optBoolean("ok", false)
+                + " ms=" + (System.nanoTime() - started) / 1_000_000L);
+        updateStatus(BridgeStatus.State.CONNECTED, "轮询中");
     }
 
     private JSONObject compactResponse(JSONObject response) throws Exception {
@@ -388,6 +391,7 @@ public final class BridgeService {
     private void updateStatus(BridgeStatus.State nextState, String nextDetail) {
         state = nextState;
         detail = nextDetail == null ? "" : nextDetail;
+        BridgeDiag.info("state " + state.name() + (detail.isEmpty() ? "" : " " + detail));
         publishStatus();
     }
 

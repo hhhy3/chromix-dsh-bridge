@@ -55,10 +55,49 @@ final class BridgeTabs {
     }
 
     static List<Tab> list() throws BridgeCommandException {
-        return list(activity());
+        return list(activity(), targets());
     }
 
     static List<Tab> list(Activity activity) throws BridgeCommandException {
+        return list(activity, targets());
+    }
+
+    static List<Tab> list(Map<Integer, CdpClient.Target> targets) throws BridgeCommandException {
+        return list(activity(), targets);
+    }
+
+    private static List<Tab> list(Activity activity, Map<Integer, CdpClient.Target> targets) throws BridgeCommandException {
+        List<Tab> tabs = enumerate(activity, false);
+        if (targets.isEmpty()) return decorate(tabs);
+        List<Tab> out = new ArrayList<>(tabs.size());
+        for (Tab tab : tabs) {
+            CdpClient.Target target = targets.get(tab.id);
+            if (target == null) { out.add(withDetails(tab)); continue; }
+            String title = target.title().isEmpty() ? tab.title : target.title();
+            String url = target.url().isEmpty() ? tab.url : target.url();
+            out.add(new Tab(tab.id, tab.raw, tab.model, tab.modelIndex, tab.incognito,
+                    tab.active, title, url));
+        }
+        return out;
+    }
+
+    private static List<Tab> decorate(List<Tab> tabs) {
+        if (tabs.isEmpty()) return tabs;
+        List<Tab> out = new ArrayList<>(tabs.size());
+        for (Tab tab : tabs) out.add(withDetails(tab));
+        return out;
+    }
+
+    static Map<Integer, CdpClient.Target> targets() {
+        try {
+            Map<Integer, CdpClient.Target> targets = CdpClient.pageTargets();
+            return targets == null || targets.isEmpty() ? Map.of() : targets;
+        } catch (Throwable failure) {
+            return Map.of();
+        }
+    }
+
+    private static List<Tab> enumerate(Activity activity, boolean details) throws BridgeCommandException {
         int activeId = -1;
         try {
             Object activeTab = ChromeHost.activeTab(activity);
@@ -103,8 +142,10 @@ final class BridgeTabs {
                 }
                 String title = "";
                 String url = "";
-                try { title = ChromeHost.tabTitle(tab); } catch (Throwable ignored) { }
-                try { url = ChromeHost.tabUrl(tab); } catch (Throwable ignored) { }
+                if (details) {
+                    try { title = ChromeHost.tabTitle(tab); } catch (Throwable ignored) { }
+                    try { url = ChromeHost.tabUrl(tab); } catch (Throwable ignored) { }
+                }
                 tabs.putIfAbsent(id, new Tab(id, tab, model, index, actualIncognito,
                         id == activeId, title, url));
             }
@@ -113,13 +154,32 @@ final class BridgeTabs {
     }
 
     static Tab find(int id) throws BridgeCommandException {
-        for (Tab tab : list()) if (tab.id == id) return tab;
+        for (Tab tab : enumerate(activity(), false)) if (tab.id == id) return withDetails(tab);
         throw new BridgeCommandException("标签页不存在或已关闭：" + id);
     }
 
-    static Tab active() throws BridgeCommandException {
-        for (Tab tab : list()) if (tab.active) return tab;
+    static boolean exists(int id) throws BridgeCommandException {
+        for (Tab tab : enumerate(activity(), false)) if (tab.id == id) return true;
+        return false;
+    }
+
+    static int activeId() throws BridgeCommandException {
+        for (Tab tab : enumerate(activity(), false)) if (tab.active) return tab.id;
         throw new BridgeCommandException("Chrome 没有活动标签页");
+    }
+
+    static Tab active() throws BridgeCommandException {
+        for (Tab tab : enumerate(activity(), false)) if (tab.active) return withDetails(tab);
+        throw new BridgeCommandException("Chrome 没有活动标签页");
+    }
+
+    private static Tab withDetails(Tab tab) {
+        String title = "";
+        String url = "";
+        try { title = ChromeHost.tabTitle(tab.raw); } catch (Throwable ignored) { }
+        try { url = ChromeHost.tabUrl(tab.raw); } catch (Throwable ignored) { }
+        return new Tab(tab.id, tab.raw, tab.model, tab.modelIndex, tab.incognito,
+                tab.active, title, url);
     }
 
     static Tab open(String address, boolean active, Boolean incognitoChoice) throws BridgeCommandException {
@@ -175,10 +235,10 @@ final class BridgeTabs {
     }
 
     static Tab pickAgent() throws BridgeCommandException {
-        List<Tab> tabs = list();
+        List<Tab> tabs = enumerate(activity(), false);
         if (tabs.isEmpty()) throw new BridgeCommandException("没有可用的标签页");
-        for (Tab tab : tabs) if (!tab.active) return tab;
-        return tabs.get(0);
+        for (Tab tab : tabs) if (!tab.active) return withDetails(tab);
+        return withDetails(tabs.get(0));
     }
 
     private static String shortMessage(Throwable failure) {

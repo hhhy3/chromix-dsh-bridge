@@ -16,6 +16,8 @@ import java.util.function.Consumer;
 
 /** One persistent, process-authenticated CDP connection. Never opens a TCP port. */
 public final class CdpClient implements AutoCloseable {
+    public record Target(int id, String title, String url) { }
+
     public static final class CommandTimeoutException extends IOException {
         CommandTimeoutException(String reason) { super(reason); }
     }
@@ -164,6 +166,51 @@ public final class CdpClient implements AutoCloseable {
             return true;
         } catch (Exception ignored) {
             return false;
+        }
+    }
+
+    /**
+     * Read the lightweight page target list without attaching to any tab.
+     * The tab title and URL are supplied by Chrome itself, which avoids
+     * per-tab WebContents initialization when the user has many tabs open.
+     */
+    public static Map<Integer, Target> pageTargets() throws Exception {
+        DevToolsWire discovered;
+        LocalSocket socket = null;
+        try {
+            for (String name : new String[]{"chrome_devtools_remote_" + Process.myPid(), "chrome_devtools_remote"}) {
+                try {
+                    socket = new LocalSocket();
+                    socket.connect(new LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT));
+                    socket.setSoTimeout(5000);
+                    Credentials peer = socket.getPeerCredentials();
+                    if (peer == null || peer.getPid() != Process.myPid() || peer.getUid() != Process.myUid()) {
+                        socket.close(); socket = null; continue;
+                    }
+                    break;
+                } catch (IOException failure) {
+                    if (socket != null) try { socket.close(); } catch (IOException ignored) { }
+                    socket = null;
+                }
+            }
+            if (socket == null) throw new IOException("Chrome 本地调试服务不可用");
+            discovered = new DevToolsWire(new BufferedInputStream(socket.getInputStream()), socket.getOutputStream());
+            JSONArray list = new JSONArray(discovered.targets());
+            Map<Integer, Target> targets = new ConcurrentHashMap<>();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject target = list.optJSONObject(i);
+                if (target == null || !"page".equals(target.optString("type"))) continue;
+                String id = target.optString("id", "");
+                if (!id.matches("[0-9]+")) continue;
+                try {
+                    targets.put(Integer.parseInt(id),
+                            new Target(Integer.parseInt(id), target.optString("title", ""),
+                                    target.optString("url", "")));
+                } catch (NumberFormatException ignored) { }
+            }
+            return targets;
+        } finally {
+            if (socket != null) try { socket.close(); } catch (IOException ignored) { }
         }
     }
 

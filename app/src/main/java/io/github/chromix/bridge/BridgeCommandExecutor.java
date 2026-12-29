@@ -76,8 +76,8 @@ final class BridgeCommandExecutor {
             case "cookies.get": return cookies(args, false);
             case "cookies.jar": return cookies(args, true);
             case "net.fetch": return netFetch(args);
-            case "diag.log": return new JSONObject().put("total", 0).put("lines", new JSONArray());
-            case "diag.clear": return new JSONObject().put("ok", true);
+            case "diag.log": return BridgeDiag.read(args.optInt("limit", 80));
+            case "diag.clear": return BridgeDiag.clear();
             case "history.search", "bookmarks.search":
                 throw new BridgeCommandException("Android Chrome 版暂不支持 " + command);
             default:
@@ -91,8 +91,12 @@ final class BridgeCommandExecutor {
     }
 
     private JSONObject tabsList() throws Exception {
+        long start = System.nanoTime();
+        java.util.Map<Integer, io.github.chromix.core.CdpClient.Target> targets = BridgeTabs.targets();
         return onMain(() -> {
-            List<BridgeTabs.Tab> tabs = BridgeTabs.list();
+            long entered = System.nanoTime();
+            List<BridgeTabs.Tab> tabs = BridgeTabs.list(targets);
+            long listed = System.nanoTime();
             JSONArray list = new JSONArray();
             int agent = agentTabId.get();
             for (BridgeTabs.Tab tab : tabs) {
@@ -113,9 +117,18 @@ final class BridgeCommandExecutor {
                         .put("groupId", JSONObject.NULL)
                         .put("incognito", tab.incognito));
             }
-            return new JSONObject().put("count", list.length())
+            JSONObject result = new JSONObject().put("count", list.length())
                     .put("agentTabId", agent > 0 ? agent : JSONObject.NULL)
                     .put("tabs", list);
+            long finished = System.nanoTime();
+            long waitMs = (entered - start) / 1_000_000L;
+            long readMs = (listed - entered) / 1_000_000L;
+            long buildMs = (finished - listed) / 1_000_000L;
+            if (list.length() >= 20 || waitMs + readMs + buildMs >= 200) {
+                BridgeDiag.info("tabs.list count=" + list.length() + " waitMs=" + waitMs
+                        + " readMs=" + readMs + " buildMs=" + buildMs);
+            }
+            return result;
         });
     }
 
@@ -177,7 +190,7 @@ final class BridgeCommandExecutor {
         int id;
         if ("use".equals(op)) {
             id = args.optInt("tabId", 0);
-            if (id <= 0) id = onMain(() -> BridgeTabs.active().id);
+            if (id <= 0) id = onMain(BridgeTabs::activeId);
         } else {
             BridgeTabs.Tab tab = onMain(() -> {
                 return BridgeTabs.pickAgent();
@@ -548,18 +561,18 @@ final class BridgeCommandExecutor {
         int agent = agentTabId.get();
         if (agent > 0) {
             try {
-                onMain(() -> BridgeTabs.find(agent));
+                if (!onMain(() -> BridgeTabs.exists(agent))) throw new BridgeCommandException("标签页不存在或已关闭");
                 return agent;
             } catch (Exception ignored) {
                 agentTabId.compareAndSet(agent, 0);
             }
         }
-        return onMain(() -> BridgeTabs.active().id);
+        return onMain(BridgeTabs::activeId);
     }
 
     private boolean isActive(int tabId) {
         try {
-            return onMain(() -> BridgeTabs.active().id) == tabId;
+            return onMain(BridgeTabs::activeId) == tabId;
         } catch (Exception failure) {
             return false;
         }
