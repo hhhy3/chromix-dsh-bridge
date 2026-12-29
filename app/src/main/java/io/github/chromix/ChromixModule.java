@@ -2,6 +2,8 @@ package io.github.chromix;
 
 import io.github.chromix.script.ChromeFlag;
 import io.github.chromix.bridge.BridgeService;
+import io.github.chromix.bridge.DshGoWake;
+import io.github.chromix.bridge.SystemServerFreeform;
 import io.github.chromix.bridge.SystemUiWake;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.ui.ChromeUiHooks;
@@ -38,6 +40,7 @@ import android.util.Log;
 
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedInterface.HookHandle;
+import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -71,6 +74,8 @@ public final class ChromixModule extends XposedModule {
 
     private boolean targetProcess;
     private boolean systemUiProcess;
+    private boolean dshGoProcess;
+    private boolean systemServerProcess;
     private final AtomicBoolean packageReady = new AtomicBoolean();
     private final AtomicBoolean attached = new AtomicBoolean();
     private volatile HookHandle attachHook;
@@ -78,12 +83,26 @@ public final class ChromixModule extends XposedModule {
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         targetProcess = ChromixPolicy.isBrowser(param.getProcessName());
         systemUiProcess = ChromixPolicy.isSystemUi(param.getProcessName());
-        if (!targetProcess && !systemUiProcess) return;
+        dshGoProcess = ChromixPolicy.isDshGo(param.getProcessName());
+        systemServerProcess = param.isSystemServer();
+        if (!targetProcess && !systemUiProcess && !dshGoProcess && !systemServerProcess) return;
         HookInstaller.initialize(this);
-        HookStatus.runtime(getFrameworkName(), getFrameworkVersion(), getApiVersion(),
-                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, param.getProcessName(), Process.myPid());
+        if (!systemServerProcess) {
+            HookStatus.runtime(getFrameworkName(), getFrameworkVersion(), getApiVersion(),
+                    BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, param.getProcessName(), Process.myPid());
+        }
         log("MODULE_LOAD pid=" + Process.myPid() + " api=" + getApiVersion()
                 + " module=" + BuildConfig.VERSION_NAME + " code=" + BuildConfig.VERSION_CODE);
+    }
+
+    @Override public void onSystemServerStarting(SystemServerStartingParam param) {
+        try {
+            if (SystemServerFreeform.install(this, param.getClassLoader())) {
+                Log.i(TAG, "SYSTEM_FREEFORM_HOOKED");
+            }
+        } catch (Throwable failure) {
+            Log.e(TAG, "SYSTEM_FREEFORM_FAILED", failure);
+        }
     }
 
     @Override public void onPackageReady(PackageReadyParam param) {
@@ -91,6 +110,12 @@ public final class ChromixModule extends XposedModule {
             if (!param.isFirstPackage() || !ChromixPolicy.isSystemUi(param.getPackageName())
                     || !packageReady.compareAndSet(false, true)) return;
             installSystemUiWake();
+            return;
+        }
+        if (dshGoProcess) {
+            if (!param.isFirstPackage() || !ChromixPolicy.isDshGo(param.getPackageName())
+                    || !packageReady.compareAndSet(false, true)) return;
+            installDshGoWake();
             return;
         }
         if (!targetProcess || !param.isFirstPackage() || !ChromixPolicy.isBrowser(param.getPackageName())
@@ -126,6 +151,29 @@ public final class ChromixModule extends XposedModule {
                         }
                     }
                 });
+    }
+
+    private void installDshGoWake() {
+        try {
+            HookInstaller.find(Application.class, "attach", Context.class,
+                    new HookInstaller.Callback("dshgo_attach") {
+                        @Override protected void afterCall(HookInstaller.Call hook) {
+                            if (hook.hasThrowable()) return;
+                            try {
+                                if (hook.thisObject instanceof Application app
+                                        && ChromixPolicy.isDshGo(app.getPackageName())) {
+                                    DshGoWake.install(app);
+                                    log("DSHGO_WAKE_READY");
+                                }
+                            } catch (Throwable failure) {
+                                log("DSHGO_WAKE_FAILED type=" + failure.getClass().getName());
+                            }
+                        }
+                    });
+            log("DSHGO_WAKE_HOOKED");
+        } catch (Throwable failure) {
+            log("DSHGO_WAKE_HOOK_FAILED type=" + failure.getClass().getName());
+        }
     }
 
     private void installSystemUiWake() {

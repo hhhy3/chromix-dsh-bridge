@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.chromix.bridge;
+
+import android.content.Context;
+import android.content.Intent;
+import android.net.LocalServerSocket;
+import android.net.LocalSocket;
+import android.util.Log;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Runs inside the DSH Go app process (Chromix LSPosed scope). The browser plugin
+ * connects to this abstract Unix socket when the Chrome bridge is frozen and asks
+ * us to bring Chrome up. We only start the Activity; the system_server hook is
+ * responsible for turning that start into a HyperOS freeform launch.
+ *
+ * The engine and the DSH Go app share the same UID and SELinux domain, so the
+ * socket works without TCP and without changing SELinux policy.
+ */
+public final class DshGoWake {
+    private static final String TAG = "ChromixDshWake";
+    private static volatile boolean started;
+    private static volatile String lastResult = "";
+
+    private DshGoWake() { }
+
+    public static String lastResult() { return lastResult; }
+
+    public static void install(Context context) {
+        if (context == null || started) return;
+        started = true;
+        Context application = context.getApplicationContext() == null ? context : context.getApplicationContext();
+        Thread thread = new Thread(() -> serve(application), "chromix-dshgo-wake");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static void serve(Context context) {
+        LocalServerSocket server;
+        try {
+            server = new LocalServerSocket(WakeProtocol.SOCKET_NAME);
+        } catch (Throwable failure) {
+            Log.w(TAG, "listen failed: " + failure.getClass().getSimpleName());
+            return;
+        }
+        Log.i(TAG, "listening " + WakeProtocol.SOCKET_NAME);
+        while (true) {
+            LocalSocket client = null;
+            try {
+                client = server.accept();
+                handle(context, client);
+            } catch (Throwable failure) {
+                Log.w(TAG, "accept/handle failed: " + failure.getClass().getSimpleName());
+            } finally {
+                if (client != null) try { client.close(); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private static void handle(Context context, LocalSocket client) throws Exception {
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+        String line = reader.readLine();
+        if (line == null) return;
+        String command = line.trim();
+        String reply;
+        if ("ping".equals(command)) {
+            reply = "{\"ok\":true,\"pong\":true}";
+        } else if ("wake".equals(command) || "wake-chrome".equals(command)) {
+            reply = wakeChrome(context);
+        } else {
+            reply = "{\"ok\":false,\"error\":\"unknown command\"}";
+        }
+        OutputStream out = client.getOutputStream();
+        out.write((reply + "\n").getBytes(StandardCharsets.UTF_8));
+        out.flush();
+    }
+
+    private static String wakeChrome(Context context) {
+        Intent intent = null;
+        try {
+            intent = context.getPackageManager().getLaunchIntentForPackage(WakeProtocol.CHROME_PACKAGE);
+        } catch (Throwable ignored) { }
+        if (intent == null) {
+            intent = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setPackage(WakeProtocol.CHROME_PACKAGE);
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.putExtra(WakeProtocol.EXTRA_OPEN_FREEFORM, true);
+        try {
+            context.startActivity(intent);
+            lastResult = "started";
+            return "{\"ok\":true}";
+        } catch (Throwable failure) {
+            lastResult = "failed:" + failure.getClass().getSimpleName();
+            Log.w(TAG, "start Chrome failed: " + failure.getClass().getSimpleName());
+            return "{\"ok\":false,\"error\":\"start-failed\"}";
+        }
+    }
+}
