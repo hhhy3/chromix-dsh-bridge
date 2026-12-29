@@ -63,9 +63,13 @@ final class BridgeSearch {
         String query = args.optString("q", "");
         int max = Math.max(1, Math.min(args.optInt("max", 30), 100));
         File bookmarks = profileFile(context, "Bookmarks");
-        if (bookmarks == null) throw new BridgeCommandException("找不到 Chrome 书签文件"
-                + "（" + profileRoot(context).getAbsolutePath() + "）" + inventory(context)
-                + probeBookmarkCandidates(context));
+        if (bookmarks == null) {
+            String probe = probeBookmarkCandidates(context);
+            BridgeDiag.info("bookmarks probe" + probe);
+            throw new BridgeCommandException("找不到 Chrome 书签文件（"
+                    + profileRoot(context).getAbsolutePath() + "）" + probe
+                    + " files:" + inventory(context, 1400));
+        }
         try {
             JSONObject root = new JSONObject(readUtf8(bookmarks));
             JSONObject roots = root.optJSONObject("roots");
@@ -135,11 +139,11 @@ final class BridgeSearch {
         return context.getDir("chrome", Context.MODE_PRIVATE);
     }
 
-    private static String inventory(Context context) {
+    private static String inventory(Context context, int limit) {
         StringBuilder out = new StringBuilder(" [");
         scanNames(profileRoot(context), 0, out);
         out.append(']');
-        return out.length() > 4000 ? out.substring(0, 4000) : out.toString();
+        return out.length() > limit ? out.substring(0, limit) + "…" : out.toString();
     }
 
     private static void scanNames(File dir, int depth, StringBuilder out) {
