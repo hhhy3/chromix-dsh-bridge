@@ -76,7 +76,7 @@ final class BridgeTabs {
         }
     }
 
-    /** 1 when Chrome reports tab state initialized, 0 while restoring, -1 when unavailable. */
+    /** 1/0 direct tab-state true/false; 2/3 candidate true/false; -1 unavailable. */
     static int tabStateInitialized() {
         try {
             return ChromeHostResolver.tabStateInitialized(activity());

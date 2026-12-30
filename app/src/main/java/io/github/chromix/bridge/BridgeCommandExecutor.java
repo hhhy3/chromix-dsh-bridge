@@ -119,7 +119,8 @@ final class BridgeCommandExecutor {
             }
             pendingTabs = onMain(BridgeTabs::pendingRestoreCount);
             tabState = onMain(BridgeTabs::tabStateInitialized);
-            if (!(pendingTabs > 0 || tabState == 0) || System.nanoTime() >= restoreDeadline) break;
+            if (!(pendingTabs > 0 || tabState == 0 || tabState == 3)
+                    || System.nanoTime() >= restoreDeadline) break;
             pauseForTabs();
         }
         if (tabs.isEmpty()) {

@@ -135,14 +135,60 @@ public final class ChromeHostResolver {
         }
     }
 
-    /** 1 when Chrome reports tab state initialized, 0 while restoring, -1 when unavailable. */
+    /** 1/0 direct isTabStateInitialized true/false; 2/3 candidate true/false; -1 unavailable. */
     public static int tabStateInitialized(Activity activity) {
         if (activity == null) return -1;
         try {
             Object selector = call("tab_selector", activity);
-            Method method = HostReflection.publicMethod(selector.getClass(), "isTabStateInitialized");
-            Object value = method.invoke(selector);
-            return value instanceof Boolean ? ((Boolean) value ? 1 : 0) : -1;
+            if (selector == null) return -1;
+            Method method = findBooleanMethod(selector.getClass(), "isTabStateInitialized");
+            if (method != null) {
+                Object value = method.invoke(selector);
+                return value instanceof Boolean ? ((Boolean) value ? 1 : 0) : -1;
+            }
+            return selectorBooleanSignal(selector);
+        } catch (Throwable failure) {
+            return -1;
+        }
+    }
+
+    private static Method findBooleanMethod(Class<?> type, String name) {
+        for (Class<?> cursor = type; cursor != null; cursor = cursor.getSuperclass()) {
+            for (Method candidate : cursor.getDeclaredMethods()) {
+                if (!candidate.getName().equals(name) || candidate.getParameterCount() != 0
+                        || candidate.getReturnType() != boolean.class
+                        || Modifier.isStatic(candidate.getModifiers())) continue;
+                try { candidate.setAccessible(true); } catch (Throwable ignored) { }
+                return candidate;
+            }
+            for (Class<?> iface : cursor.getInterfaces()) {
+                Method found = findBooleanMethod(iface, name);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * R8 renames TabModelSelector methods. If the name lookup failed, the interface's only
+     * no-argument boolean getters are isIncognitoSelected variants, isTabStateInitialized and
+     * isReparentingInProgress. In normal (non-incognito) startup all are false until tab state
+     * initialization, so any true getter is a usable completion signal.
+     */
+    private static int selectorBooleanSignal(Object selector) {
+        try {
+            Class<?> iface = require("selector_model").getDeclaringClass();
+            int candidates = 0;
+            for (Method candidate : iface.getMethods()) {
+                if (candidate.getParameterCount() != 0 || candidate.getReturnType() != boolean.class
+                        || Modifier.isStatic(candidate.getModifiers())) continue;
+                candidates++;
+                try {
+                    candidate.setAccessible(true);
+                    if (Boolean.TRUE.equals(candidate.invoke(selector))) return 2;
+                } catch (Throwable ignored) { }
+            }
+            return candidates == 0 ? -1 : 3;
         } catch (Throwable failure) {
             return -1;
         }
