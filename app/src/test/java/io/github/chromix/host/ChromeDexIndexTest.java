@@ -588,11 +588,13 @@ public class ChromeDexIndexTest {
                         new ImmutableInstruction21c(Opcode.CONST_STRING, 0, new ImmutableStringReference(
                                 "Tabs.TabPersistentStore.StateLoaded")),
                         new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, 1, 0, 0, 0, 0, 0,
-                                new ImmutableMethodReference(base, "m", List.of(), "V")),
+                                new ImmutableMethodReference("LSelectorSub;", "m", List.of(), "V")),
                         new ImmutableInstruction10x(Opcode.RETURN_VOID)), List.of(), List.of()));
+        var subDef = new ImmutableClassDef("LSelectorSub;", 1, base, List.of(), null, Set.of(),
+                List.of(), List.of());
         var activity = definition(ChromeDexIndex.TABBED, "Landroid/app/Activity;", selectorGetter);
         var observerDef = definition("LObs;", "Ljava/lang/Object;", observer);
-        var result = ChromeDexIndex.scanClasses(List.of(selectorDef, baseDef, activity, observerDef));
+        var result = ChromeDexIndex.scanClasses(List.of(selectorDef, baseDef, subDef, activity, observerDef));
         var member = result.members().get("selector_tab_state_getter");
         assertNotNull(result.failures().toString(), member);
         assertEquals(base, member.owner());

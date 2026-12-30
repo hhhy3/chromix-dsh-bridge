@@ -100,15 +100,22 @@ final class ChromeDexNavigation {
         }
         if (markers.size() != 1) throw new IllegalStateException("StateLoaded markers=" + markers.size());
         MethodReference markerRef = markers.values().iterator().next();
-        Method marker = unique(index.methods(markerRef.getDefiningClass()), method -> instance(method)
-                && method.getName().equals(markerRef.getName()) && signature(method, "V"));
+        List<Method> markerMethods = new ArrayList<>();
+        for (Method method : hierarchyWithInterfaces(markerRef.getDefiningClass())) {
+            if (instance(method) && method.getName().equals(markerRef.getName()) && signature(method, "V")
+                    && method.getImplementation() != null) markerMethods.add(method);
+        }
+        if (markerMethods.size() != 1) {
+            throw new IllegalStateException("Tab state marker implementations=" + markerMethods.size());
+        }
+        Method marker = markerMethods.get(0);
         Map<String, FieldReference> reads = booleanFieldRefs(marker, "iget-boolean");
         Map<String, FieldReference> writes = booleanFieldRefs(marker, "iput-boolean");
         reads.keySet().retainAll(writes.keySet());
         if (reads.size() != 1) throw new IllegalStateException("Tab state fields=" + reads.size());
         FieldReference stateField = reads.values().iterator().next();
         List<Method> getters = new ArrayList<>();
-        for (Method method : index.hierarchyMethods(markerRef.getDefiningClass())) {
+        for (Method method : hierarchyWithInterfaces(marker.getDefiningClass())) {
             if (!instance(method) || !signature(method, "Z")) continue;
             if (fieldReferences(method, "iget-boolean").stream().anyMatch(field -> sameField(field, stateField))) {
                 getters.add(method);
@@ -116,6 +123,20 @@ final class ChromeDexNavigation {
         }
         if (getters.size() != 1) throw new IllegalStateException("Tab state getters=" + getters.size());
         return getters.get(0);
+    }
+
+    private List<Method> hierarchyWithInterfaces(String type) {
+        List<Method> methods = new ArrayList<>();
+        collectHierarchy(type, new HashSet<>(), methods);
+        return methods;
+    }
+
+    private void collectHierarchy(String type, Set<String> seen, List<Method> methods) {
+        if (type == null || !seen.add(type) || !index.classes.containsKey(type)) return;
+        methods.addAll(index.methods(type));
+        var definition = index.definition(type);
+        collectHierarchy(definition.getSuperclass(), seen, methods);
+        for (String iface : definition.getInterfaces()) collectHierarchy(iface, seen, methods);
     }
 
     private Set<String> selectorTypes() {
