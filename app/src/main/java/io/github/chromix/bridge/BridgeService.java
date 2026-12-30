@@ -7,6 +7,7 @@ import io.github.chromix.core.CdpErrors;
 import io.github.chromix.core.ModuleLog;
 import io.github.chromix.ui.ChromeUiHooks;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -266,6 +267,22 @@ public final class BridgeService {
                             updateStatus(BridgeStatus.State.WAITING_CODE, "令牌已被吊销，请重新配对");
                             continue;
                         }
+                        if (tokens.status == 200 && tokens.json != null
+                                && tokenNeedsIdentity(tokens.json)) {
+                            /* The token was minted before B1 (or by an older
+                             * plugin). Rotate once the bridge understands
+                             * identity metadata so the plugin can find the RPC
+                             * port without restarting Chrome. */
+                            PairResult reported = rotate();
+                            if (reported.ok) {
+                                token = config.token();
+                            } else if (reported.status == 403) {
+                                config.clearToken();
+                                rpc.close();
+                                updateStatus(BridgeStatus.State.WAITING_CODE, "令牌失效，请重新配对");
+                                continue;
+                            }
+                        }
                     } catch (IOException ignored) {
                         // The bridge may be closed; direct RPC does not need it.
                     }
@@ -345,6 +362,19 @@ public final class BridgeService {
         BridgeDiag.info("cmd " + name + " ok=" + response.optBoolean("ok", false)
                 + " ms=" + (System.nanoTime() - started) / 1_000_000L);
         return response;
+    }
+
+    private boolean tokenNeedsIdentity(JSONObject listing) {
+        JSONArray items = listing.optJSONArray("tokens");
+        if (items == null) return false;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null || !item.optBoolean("current", false)) continue;
+            /* A bridge that predates B1 does not report 'current' at all, so
+             * this loop only runs against a plugin that can store 'pkg'. */
+            return !hostPackage.equals(item.optString("pkg", ""));
+        }
+        return false;
     }
 
     private void saveToken(JSONObject reply) throws Exception {
