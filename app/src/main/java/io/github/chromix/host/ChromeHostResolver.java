@@ -3,6 +3,7 @@ package io.github.chromix.host;
 
 import io.github.chromix.core.ChromixPolicy;
 import io.github.chromix.core.ReloadWorkers;
+import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -117,6 +118,23 @@ public final class ChromeHostResolver {
                         (Field) bind(members.get("startup_pending"), loader), (Field) bind(members.get("startup_url"), loader),
                         (Field) bind(members.get("startup_privacy"), loader), (Field) bind(members.get("startup_merge"), loader)) : null);
     }
+
+    /** Number of tabs Chrome still has queued for startup restoration, or 0 when unavailable/done. */
+    public static int pendingTabRestores(Activity activity) {
+        if (activity == null) return 0;
+        if (!has("startup_load_state") || !has("startup_selector") || !has("startup_private")
+                || !has("startup_orchestrator")
+                || !StartupTabQueue.KEYS.stream().allMatch(ChromeHostResolver::has)) return 0;
+        try {
+            StartupNewTab.Target target = startupTarget(activity, false, true);
+            if (target == null || target.orchestrator() == null || target.pending() == null) return 0;
+            Object orchestrator = target.orchestrator().get(activity);
+            return Math.max(0, target.pending().pendingCount(orchestrator));
+        } catch (Throwable failure) {
+            return 0;
+        }
+    }
+
     public static void prepare(Context context, ClassLoader loader, Runnable complete) {
         hostPackage = context.getPackageName();
         ReloadWorkers.thread(() -> {

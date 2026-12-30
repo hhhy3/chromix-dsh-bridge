@@ -9,6 +9,16 @@ record StartupTabQueue(Field store, Field pending, Field url, Field privacy, Fie
     static final List<String> KEYS = List.of("startup_store", "startup_pending", "startup_url", "startup_privacy", "startup_merge");
     private static final int REGULAR = 1; // Chromium TriState.FALSE
 
+    /** Number of tabs Chrome still has queued for startup restoration, or -1 when unavailable. */
+    int pendingCount(Object orchestrator) throws IllegalAccessException {
+        if (orchestrator == null || store == null || pending == null) return -1;
+        if (!store.getDeclaringClass().isInstance(orchestrator)) return -1;
+        Object owner = store.get(orchestrator);
+        if (owner == null || !pending.getDeclaringClass().isInstance(owner)) return -1;
+        Object queue = pending.get(owner);
+        return queue instanceof ArrayDeque<?> entries ? entries.size() : -1;
+    }
+
     boolean preferSaved(Object orchestrator, String homepage) throws IllegalAccessException {
         if (!store.getDeclaringClass().isInstance(orchestrator)) return true;
         Object owner = store.get(orchestrator);

@@ -6,6 +6,7 @@ import android.app.Activity;
 import io.github.chromix.core.CdpClient;
 import io.github.chromix.core.RemoteUrls;
 import io.github.chromix.host.ChromeHost;
+import io.github.chromix.host.ChromeHostResolver;
 import io.github.chromix.host.ScriptBrowser;
 import io.github.chromix.ui.ChromeUiHooks;
 
@@ -64,6 +65,15 @@ final class BridgeTabs {
 
     static List<Tab> list(Map<Integer, CdpClient.Target> targets) throws BridgeCommandException {
         return list(activity(), targets);
+    }
+
+    /** Pending Chrome startup restore entries, or 0 when the queue is unavailable. */
+    static int pendingRestoreCount() {
+        try {
+            return ChromeHostResolver.pendingTabRestores(activity());
+        } catch (Throwable failure) {
+            return 0;
+        }
     }
 
     private static List<Tab> list(Activity activity, Map<Integer, CdpClient.Target> targets) throws BridgeCommandException {

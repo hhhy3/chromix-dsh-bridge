@@ -45,4 +45,17 @@ public class StartupTabQueueTest {
         window.store = new Object();
         assertTrue(binding().preferSaved(window, "H"));
     }
+
+    @Test public void countsPendingRestorationTabs() throws Exception {
+        Window window = new Window();
+        var tabs = ((Store) window.store).tabs;
+        java.util.Collections.addAll(tabs, new Tab("A", 1, false), new Tab("B", 1, false));
+        assertEquals(2, binding().pendingCount(window));
+        tabs.removeFirst();
+        assertEquals(1, binding().pendingCount(window));
+        tabs.clear();
+        assertEquals(0, binding().pendingCount(window));
+        assertEquals(-1, binding().pendingCount(new Object()));
+        assertEquals(-1, binding().pendingCount(null));
+    }
 }

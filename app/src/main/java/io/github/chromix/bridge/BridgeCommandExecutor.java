@@ -104,22 +104,27 @@ final class BridgeCommandExecutor {
         java.util.Map<Integer, io.github.chromix.core.CdpClient.Target> targets = BridgeTabs.targets();
         long entered = System.nanoTime();
         boolean canWait = Looper.myLooper() != Looper.getMainLooper();
-        long deadline = entered + 2_000_000_000L;
+        long emptyDeadline = entered + 2_000_000_000L;
+        long restoreDeadline = entered + 10_000_000_000L;
         List<BridgeTabs.Tab> tabs;
+        int pendingTabs = 0;
         while (true) {
             tabs = onMain(() -> BridgeTabs.list(targets));
-            if (!tabs.isEmpty() || !canWait || System.nanoTime() >= deadline) break;
-            try {
-                Thread.sleep(100L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new BridgeCommandException("等待标签页加载被中断");
+            if (!canWait) break;
+            if (tabs.isEmpty()) {
+                if (System.nanoTime() >= emptyDeadline) break;
+                pauseForTabs();
+                continue;
             }
+            pendingTabs = onMain(BridgeTabs::pendingRestoreCount);
+            if (pendingTabs <= 0 || System.nanoTime() >= restoreDeadline) break;
+            pauseForTabs();
         }
         if (tabs.isEmpty()) {
             throw new BridgeCommandException("Chrome 标签页还没加载出来，请稍后再试", "NO_TABS");
         }
         final List<BridgeTabs.Tab> found = tabs;
+        final int pendingLeft = pendingTabs;
         long listed = System.nanoTime();
         return onMain(() -> {
             int agent = agentTabId.get();
@@ -158,11 +163,21 @@ final class BridgeCommandExecutor {
             long readMs = (listed - entered) / 1_000_000L;
             long buildMs = (finished - listed) / 1_000_000L;
             if (list.length() >= 20 || waitMs + readMs + buildMs >= 200) {
-                BridgeDiag.info("tabs.list count=" + list.length() + " waitMs=" + waitMs
+                BridgeDiag.info("tabs.list count=" + list.length() + " pendingTabs=" + pendingLeft
+                        + " waitMs=" + waitMs
                         + " readMs=" + readMs + " buildMs=" + buildMs);
             }
             return result;
         });
+    }
+
+    private static void pauseForTabs() throws BridgeCommandException {
+        try {
+            Thread.sleep(100L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new BridgeCommandException("等待标签页加载被中断");
+        }
     }
 
     private JSONObject tabGet() throws Exception {
