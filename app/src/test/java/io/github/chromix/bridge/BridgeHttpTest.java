@@ -11,6 +11,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
@@ -78,6 +80,87 @@ public final class BridgeHttpTest {
             }
             writer.get(3, TimeUnit.SECONDS);
         }
+    }
+
+    @Test
+    public void abortPollLeavesPairingRequestAlone() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 4, InetAddress.getLoopbackAddress())) {
+            CompletableFuture<Void> received = new CompletableFuture<>();
+            CompletableFuture<Void> release = new CompletableFuture<>();
+            CompletableFuture<Void> serverDone = CompletableFuture.runAsync(() -> {
+                try (Socket socket = server.accept()) {
+                    readRequest(socket.getInputStream());
+                    received.complete(null);
+                    release.get(3, TimeUnit.SECONDS);
+                    sendJson(socket, 200, "{\"ok\":true}");
+                } catch (Exception failure) {
+                    throw new CompletionException(failure);
+                }
+            });
+            try {
+                BridgeHttp http = new BridgeHttp(server.getLocalPort());
+                org.json.JSONObject body = new org.json.JSONObject().put("code", "123456");
+                CompletableFuture<BridgeHttp.Response> response = CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return http.post("/pair", body, null, null, 3000);
+                    } catch (IOException failure) {
+                        throw new CompletionException(failure);
+                    }
+                });
+                received.get(3, TimeUnit.SECONDS);
+                http.abortPoll();
+                release.complete(null);
+                BridgeHttp.Response paired = response.get(3, TimeUnit.SECONDS);
+                assertEquals(200, paired.status);
+                assertNotNull(paired.json);
+                assertTrue(paired.json.getBoolean("ok"));
+                serverDone.get(3, TimeUnit.SECONDS);
+            } finally {
+                release.complete(null);
+            }
+        }
+    }
+
+    @Test
+    public void abortPollClosesHangingPoll() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 4, InetAddress.getLoopbackAddress())) {
+            CompletableFuture<Socket> accepted = CompletableFuture.supplyAsync(() -> {
+                try {
+                    Socket socket = server.accept();
+                    readRequest(socket.getInputStream());
+                    return socket;
+                } catch (IOException failure) {
+                    throw new CompletionException(failure);
+                }
+            });
+            BridgeHttp http = new BridgeHttp(server.getLocalPort());
+            CompletableFuture<BridgeHttp.Response> response = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return http.get("/poll?sid=test&fg=1", null, null, 3000);
+                } catch (IOException failure) {
+                    throw new CompletionException(failure);
+                }
+            });
+            try (Socket held = accepted.get(3, TimeUnit.SECONDS)) {
+                http.abortPoll();
+                try {
+                    response.get(3, TimeUnit.SECONDS);
+                    throw new AssertionError("expected hanging poll to fail");
+                } catch (ExecutionException expected) {
+                    assertTrue(expected.getCause() instanceof IOException);
+                }
+            }
+        }
+    }
+
+    private static void sendJson(Socket socket, int status, String body) throws IOException {
+        byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+        String header = "HTTP/1.1 " + status + " OK\r\n"
+                + "Content-Length: " + payload.length + "\r\nConnection: close\r\n\r\n";
+        OutputStream out = socket.getOutputStream();
+        out.write(header.getBytes(StandardCharsets.US_ASCII));
+        out.write(payload);
+        out.flush();
     }
 
     private static CompletableFuture<String> accept(ServerSocket server, int status, String body) {

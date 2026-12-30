@@ -10,9 +10,12 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Minimal HTTP/1.1 client for the bridge's loopback endpoint.
@@ -45,7 +48,10 @@ final class BridgeHttp {
     }
 
     private final int port;
-    private volatile Socket activeSocket;
+    /* Only the long poll may be cut short for foreground refreshes. A shared
+     * "active socket" would also abort /result, /pair or /rotate requests that
+     * happen to be in flight when Chrome changes Activity. */
+    private final Set<Socket> pollSockets = Collections.newSetFromMap(new ConcurrentHashMap<Socket, Boolean>());
 
     BridgeHttp(int port) {
         this.port = port > 0 && port < 65536 ? port : 8790;
@@ -64,7 +70,8 @@ final class BridgeHttp {
         int timeout = Math.max(1000, timeoutMs);
         byte[] payload = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
         Socket active = new Socket();
-        activeSocket = active;
+        boolean poll = "GET".equalsIgnoreCase(method) && path != null && path.startsWith("/poll");
+        if (poll) pollSockets.add(active);
         try (Socket socket = active) {
             socket.connect(new InetSocketAddress("127.0.0.1", port), Math.min(timeout, 2500));
             socket.setSoTimeout(timeout);
@@ -91,14 +98,15 @@ final class BridgeHttp {
             out.flush();
             return read(socket.getInputStream());
         } finally {
-            if (activeSocket == active) activeSocket = null;
+            if (poll) pollSockets.remove(active);
         }
     }
 
-    /** Closes an in-flight request so a wake-up can restart the poll loop immediately. */
-    void abort() {
-        Socket socket = activeSocket;
-        if (socket != null) try { socket.close(); } catch (IOException ignored) { }
+    /** Closes only in-flight /poll sockets so a wake-up can restart the poll loop without cutting off other requests. */
+    void abortPoll() {
+        for (Socket socket : pollSockets) {
+            try { socket.close(); } catch (IOException ignored) { }
+        }
     }
 
     private static Response read(InputStream input) throws IOException {

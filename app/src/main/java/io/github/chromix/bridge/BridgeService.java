@@ -125,13 +125,15 @@ public final class BridgeService {
         running.set(false);
     }
 
-    /** Called when Chrome comes back to the foreground: skip any backoff and poll again now. */
+    /** Called when Chrome's effective foreground state changes: wake the poll loop so it reports fg right away. */
     public void wakeUp() {
         synchronized (sleepLock) {
             wakeRequested = true;
             sleepLock.notifyAll();
         }
-        http.abort();
+        /* Only a hanging /poll needs to be interrupted. Pairing, token rotation
+         * and result uploads may be in flight at the same time and must finish. */
+        http.abortPoll();
     }
 
     /** Manual pairing from the Chromix settings page. */

@@ -62,27 +62,37 @@ public final class ChromeUiHooks {
             }
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
+                Activity previous = resumedNow.get();
+                boolean hadForeground = previous != null
+                        && !previous.isFinishing() && !previous.isDestroyed();
                 lastResumed = new java.lang.ref.WeakReference<>(a);
                 resumedNow = new java.lang.ref.WeakReference<>(a);
                 if (a.getClass().getName().endsWith("ChromeTabbedActivity")) {
                     lastTabbed = new java.lang.ref.WeakReference<>(a);
                 }
-                try {
-                    io.github.chromix.bridge.BridgeService bridge = io.github.chromix.bridge.BridgeService.current();
-                    if (bridge != null) bridge.wakeUp();
-                } catch (Throwable ignored) { }
+                if (!hadForeground) {
+                    try {
+                        io.github.chromix.bridge.BridgeService bridge = io.github.chromix.bridge.BridgeService.current();
+                        if (bridge != null) bridge.wakeUp();
+                    } catch (Throwable ignored) { }
+                }
                 safely(() -> NtpShortcutsPolicy.resumed(a));
                 safely(() -> { adblock.observeActivity(a); engine.observeActivity(a); });
                 safely(() -> ui.consumeExternalLaunch(a));
             }
             public void onActivityPaused(Activity a) {
-                if (resumedNow.get() == a) {
+                Activity current = resumedNow.get();
+                boolean wasForeground = current == a
+                        && !a.isFinishing() && !a.isDestroyed();
+                if (current == a) {
                     resumedNow = new java.lang.ref.WeakReference<>(null);
                 }
-                try {
-                    io.github.chromix.bridge.BridgeService bridge = io.github.chromix.bridge.BridgeService.current();
-                    if (bridge != null) bridge.wakeUp();
-                } catch (Throwable ignored) { }
+                if (wasForeground) {
+                    try {
+                        io.github.chromix.bridge.BridgeService bridge = io.github.chromix.bridge.BridgeService.current();
+                        if (bridge != null) bridge.wakeUp();
+                    } catch (Throwable ignored) { }
+                }
                 safely(() -> NtpShortcutsPolicy.paused(a));
                 safely(() -> ChromeSearchEngineHooks.onActivityPaused(a));
             }
