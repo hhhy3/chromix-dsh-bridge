@@ -149,6 +149,43 @@ public final class ChromeHostResolver {
         }
     }
 
+    /** Diagnostic detail for the bound tab-state binding and selector boolean getters. */
+    public static String tabStateDebug(Activity activity) {
+        if (activity == null) return "activity=null";
+        try {
+            Object selector = call("tab_selector", activity);
+            StringBuilder out = new StringBuilder();
+            if (has("selector_tab_state_initialized")) {
+                Method method = require("selector_tab_state_initialized");
+                out.append("bound=").append(method.getDeclaringClass().getName()).append('#')
+                        .append(method.getName()).append("()");
+                try {
+                    out.append('=').append(call("selector_tab_state_initialized", selector));
+                } catch (Throwable failure) {
+                    out.append('!').append(failure.getClass().getSimpleName());
+                }
+            } else {
+                out.append("bound=unavailable");
+            }
+            out.append(" selector=").append(selector.getClass().getName());
+            int count = 0;
+            for (Method method : selector.getClass().getMethods()) {
+                if (method.getParameterCount() != 0 || method.getReturnType() != boolean.class
+                        || Modifier.isStatic(method.getModifiers())) continue;
+                if (count++ >= 20) break;
+                try {
+                    method.setAccessible(true);
+                    out.append(' ').append(method.getName()).append('=').append(method.invoke(selector));
+                } catch (Throwable failure) {
+                    out.append(' ').append(method.getName()).append("=ERR");
+                }
+            }
+            return out.toString();
+        } catch (Throwable failure) {
+            return "err=" + failure.getClass().getSimpleName();
+        }
+    }
+
     public static void prepare(Context context, ClassLoader loader, Runnable complete) {
         hostPackage = context.getPackageName();
         ReloadWorkers.thread(() -> {
