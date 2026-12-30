@@ -89,21 +89,23 @@ final class ChromeDexNavigation {
     private Method selectorTabStateGetter() {
         Set<String> selectorTypes = selectorTypes();
         Map<String, MethodReference> markers = new LinkedHashMap<>();
-        for (Method observer : index.anchored("Tabs.TabPersistentStore.StateLoaded")) {
+        List<Method> anchors = index.anchored("Tabs.TabPersistentStore.StateLoaded");
+        if (anchors.isEmpty()) throw new IllegalStateException("StateLoaded anchors=0");
+        for (Method observer : anchors) {
             for (MethodReference ref : index.references(observer)) {
                 if (!ref.getParameterTypes().isEmpty() || !"V".equals(ref.getReturnType())
                         || !isSelectorOwner(ref.getDefiningClass(), selectorTypes)) continue;
                 markers.put(Member.of(ref, false).encode(), ref);
             }
         }
-        if (markers.size() != 1) throw new IllegalStateException("Tab state marker is not unique");
+        if (markers.size() != 1) throw new IllegalStateException("StateLoaded markers=" + markers.size());
         MethodReference markerRef = markers.values().iterator().next();
         Method marker = unique(index.methods(markerRef.getDefiningClass()), method -> instance(method)
                 && method.getName().equals(markerRef.getName()) && signature(method, "V"));
         Map<String, FieldReference> reads = booleanFieldRefs(marker, "iget-boolean");
         Map<String, FieldReference> writes = booleanFieldRefs(marker, "iput-boolean");
         reads.keySet().retainAll(writes.keySet());
-        if (reads.size() != 1) throw new IllegalStateException("Tab state field is not unique");
+        if (reads.size() != 1) throw new IllegalStateException("Tab state fields=" + reads.size());
         FieldReference stateField = reads.values().iterator().next();
         List<Method> getters = new ArrayList<>();
         for (Method method : index.hierarchyMethods(markerRef.getDefiningClass())) {
@@ -112,7 +114,8 @@ final class ChromeDexNavigation {
                 getters.add(method);
             }
         }
-        return unique(getters, method -> true);
+        if (getters.size() != 1) throw new IllegalStateException("Tab state getters=" + getters.size());
+        return getters.get(0);
     }
 
     private Set<String> selectorTypes() {

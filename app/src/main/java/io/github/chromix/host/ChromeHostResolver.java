@@ -160,6 +160,8 @@ public final class ChromeHostResolver {
             appendBinding(out, "old", "selector_tab_state_initialized", selector);
             appendBinding(out, "new", "selector_tab_state_getter", selector);
             if (out.length() == 0) out.append("bindings=unavailable");
+            String newFailure = resolutionFailure("selector_tab_state_getter");
+            if (!newFailure.isEmpty()) out.append(" newFailure=").append(newFailure);
             out.append(" selector=").append(selector.getClass().getName());
             int count = 0;
             for (Method method : selector.getClass().getMethods()) {
@@ -177,6 +179,11 @@ public final class ChromeHostResolver {
         } catch (Throwable failure) {
             return "err=" + failure.getClass().getSimpleName();
         }
+    }
+
+    public static String resolutionFailure(String key) {
+        String reason = failures.get(key);
+        return reason == null ? "" : reason;
     }
 
     private static void appendBinding(StringBuilder out, String label, String key, Object selector) {
