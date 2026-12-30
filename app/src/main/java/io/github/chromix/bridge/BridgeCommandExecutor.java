@@ -115,7 +115,8 @@ final class BridgeCommandExecutor {
             if (tabs.isEmpty()) {
                 if (!canWait) break;
                 tabState = onMain(BridgeTabs::tabStateInitialized);
-                long emptyWait = tabState == 0 ? restoreDeadline : emptyDeadline;
+                // -1 means the host binding is not ready yet; keep waiting for the startup signal.
+                long emptyWait = tabState == 1 ? emptyDeadline : restoreDeadline;
                 if (System.nanoTime() >= emptyWait) break;
                 pauseForTabs();
                 continue;
