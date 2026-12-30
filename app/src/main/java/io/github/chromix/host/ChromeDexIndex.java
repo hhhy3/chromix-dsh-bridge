@@ -35,7 +35,7 @@ public final class ChromeDexIndex {
     static final String BROWSER_CONTEXT = "Lorg/chromium/content_public/browser/BrowserContextHandle;";
     static final String PREF_SERVICE = "Lorg/chromium/components/prefs/PrefService;";
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
-    public static final String[] KEYS = {"resume_created_contents", "replace_warmup_entry", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model",
+    public static final String[] KEYS = {"resume_created_contents", "replace_warmup_entry", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model", "selector_tab_state_initialized",
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
             "homepage_manager", "homepage_url",
@@ -229,6 +229,7 @@ public final class ChromeDexIndex {
             " did not call through to super.onPause()",
             " did not call through to super.onDestroyView()",
             "MobileMenuDefaultBrowserPromoShown",
+            "MobileMenuNewTab.BeforeTabRestore",
             "SearchEngine_ManualChange",
             "), is managed=",
             "custom_search_engine_item_list");

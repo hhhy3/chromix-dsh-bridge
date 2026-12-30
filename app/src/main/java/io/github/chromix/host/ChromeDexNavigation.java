@@ -39,6 +39,7 @@ final class ChromeDexNavigation {
                 && strings(method).contains("Attempting to access TabModelSelector before initialization")));
         index.resolve("selector_model", () -> unique(index.methods(index.require("tab_selector").result()),
                 method -> instance(method) && signature(method, MODEL, "Z")));
+        index.resolve("selector_tab_state_initialized", this::selectorTabStateInitialized);
         index.resolve("tab_creator", () -> unique(index.activityMethods(), method -> instance(method)
                 && method.getParameterTypes().equals(List.of("Z")) && method.getReturnType().startsWith("L")
                 && strings(method).contains("Attempting to access TabCreator before initialization")));
@@ -46,6 +47,52 @@ final class ChromeDexNavigation {
         index.resolve("resume_created_contents", this::resumeCreatedContents);
         index.resolve("create_tab", () -> unique(index.methods(index.require("tab_creator").result()), method -> instance(method)
                 && signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;", "I", TAB, "I")));
+    }
+
+    private Method selectorTabStateInitialized() {
+        Set<String> selectorTypes = new LinkedHashSet<>();
+        selectorTypes.add(index.require("tab_selector").result());
+        try { selectorTypes.add(index.require("startup_selector").result()); } catch (RuntimeException unavailable) { }
+        Map<String, MethodReference> candidates = new LinkedHashMap<>();
+        for (Method action : index.anchored("MobileMenuNewTab.BeforeTabRestore")) {
+            for (MethodReference ref : index.references(action)) {
+                if (isSelectorBoolean(ref, selectorTypes)) candidates.put(Member.of(ref, false).encode(), ref);
+            }
+        }
+        if (candidates.size() != 1) {
+            candidates.clear();
+            try {
+                Method init = unique(index.activityMethods(), method -> instance(method)
+                        && strings(method).containsAll(List.of(
+                        "ChromeTabbedActivity.initializeState", "no-restore-state")));
+                Member load = index.require("startup_load_state");
+                boolean afterLoad = false;
+                for (var ins : init.getImplementation().getInstructions()) {
+                    if (!(ins instanceof ReferenceInstruction reference)
+                            || !(reference.getReference() instanceof MethodReference call)) continue;
+                    if (afterLoad) {
+                        afterLoad = false;
+                        if (isSelectorBoolean(call, selectorTypes)) candidates.put(Member.of(call, false).encode(), call);
+                    }
+                    if (Member.of(call, false).equals(load)) afterLoad = true;
+                }
+            } catch (RuntimeException unavailable) {
+                // The menu action anchor is the primary binding; this is only a fallback.
+            }
+        }
+        if (candidates.size() != 1) throw new IllegalStateException("Tab state initialized method is not unique");
+        MethodReference ref = candidates.values().iterator().next();
+        return unique(index.methods(ref.getDefiningClass()), method -> instance(method)
+                && method.getName().equals(ref.getName()) && signature(method, "Z"));
+    }
+
+    private boolean isSelectorBoolean(MethodReference method, Collection<String> selectorTypes) {
+        if (!method.getParameterTypes().isEmpty() || !"Z".equals(method.getReturnType())) return false;
+        String owner = method.getDefiningClass();
+        for (String type : selectorTypes) {
+            if (owner.equals(type) || index.implementsType(owner, type) || index.implementsType(type, owner)) return true;
+        }
+        return false;
     }
 
     void discoverFrameIdentity() {

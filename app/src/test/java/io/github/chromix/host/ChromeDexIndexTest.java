@@ -522,4 +522,39 @@ public class ChromeDexIndexTest {
         assertEquals(members, result.members());
         assertEquals(failures, result.failures());
     }
+
+    @Test public void selectorTabStateInitializedResolvesThroughMenuActionAnchor() {
+        String selector = "LSelector;";
+        String base = "LSelectorBase;";
+        var interfaceState = new ImmutableMethod(selector, "c", List.of(), "Z", 0x401,
+                Set.of(), Set.of(), null);
+        var selectorDef = new ImmutableClassDef(selector, 0x601, "Ljava/lang/Object;",
+                List.of(), null, Set.of(), List.of(), List.of(interfaceState));
+        var baseState = new ImmutableMethod(base, "c", List.of(), "Z", 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(2, List.of(
+                        new ImmutableInstruction11n(Opcode.CONST_4, 0, 1),
+                        new ImmutableInstruction11x(Opcode.RETURN, 0)), List.of(), List.of()));
+        var baseDef = new ImmutableClassDef(base, 1, "Ljava/lang/Object;",
+                List.of(selector), null, Set.of(), List.of(), List.of(baseState));
+        var getter = new ImmutableMethod(ChromeDexIndex.TABBED, "s", List.of(), selector, 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(1, List.of(
+                        new ImmutableInstruction21c(Opcode.CONST_STRING, 0, new ImmutableStringReference(
+                                "Attempting to access TabModelSelector before initialization")),
+                        new ImmutableInstruction11x(Opcode.RETURN_OBJECT, 0)), List.of(), List.of()));
+        var action = new ImmutableMethod(ChromeDexIndex.TABBED, "m", List.of(), "Z", 1, Set.of(), Set.of(),
+                new ImmutableMethodImplementation(2, List.of(
+                        new ImmutableInstruction21c(Opcode.CONST_STRING, 0, new ImmutableStringReference(
+                                "MobileMenuNewTab.BeforeTabRestore")),
+                        new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, 1, 0, 0, 0, 0, 0,
+                                new ImmutableMethodReference(base, "c", List.of(), "Z")),
+                        new ImmutableInstruction11x(Opcode.MOVE_RESULT, 0),
+                        new ImmutableInstruction11x(Opcode.RETURN, 0)), List.of(), List.of()));
+        var activity = definition(ChromeDexIndex.TABBED, "Landroid/app/Activity;", getter, action);
+        var result = ChromeDexIndex.scanClasses(List.of(selectorDef, baseDef, activity));
+        var member = result.members().get("selector_tab_state_initialized");
+        assertNotNull(result.failures().toString(), member);
+        assertEquals(base, member.owner());
+        assertEquals("c", member.name());
+        assertEquals("Z", member.result());
+    }
 }

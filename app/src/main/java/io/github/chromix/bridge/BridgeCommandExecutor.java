@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Executes dsh-go-browse-use commands inside Chromix's Chrome process. */
 final class BridgeCommandExecutor {
+    private static volatile boolean tabsRestoreSettled;
     private static final String MARK_ICON = "data:image/png;base64,"
             + "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
@@ -103,7 +104,7 @@ final class BridgeCommandExecutor {
         long start = System.nanoTime();
         java.util.Map<Integer, io.github.chromix.core.CdpClient.Target> targets = BridgeTabs.targets();
         long entered = System.nanoTime();
-        boolean canWait = Looper.myLooper() != Looper.getMainLooper();
+        boolean canWait = Looper.myLooper() != Looper.getMainLooper() && !tabsRestoreSettled;
         long emptyDeadline = entered + 2_000_000_000L;
         long restoreDeadline = entered + 15_000_000_000L;
         List<BridgeTabs.Tab> tabs;
@@ -119,13 +120,14 @@ final class BridgeCommandExecutor {
             }
             pendingTabs = onMain(BridgeTabs::pendingRestoreCount);
             tabState = onMain(BridgeTabs::tabStateInitialized);
-            if (!(pendingTabs > 0 || tabState == 0 || tabState == 3)
+            if (!(pendingTabs > 0 || tabState == 0)
                     || System.nanoTime() >= restoreDeadline) break;
             pauseForTabs();
         }
         if (tabs.isEmpty()) {
             throw new BridgeCommandException("Chrome 标签页还没加载出来，请稍后再试", "NO_TABS");
         }
+        tabsRestoreSettled = true;
         final List<BridgeTabs.Tab> found = tabs;
         final int pendingLeft = pendingTabs;
         final int tabStateLeft = tabState;

@@ -76,7 +76,7 @@ final class BridgeTabs {
         }
     }
 
-    /** 1/0 direct tab-state true/false; 2/3 candidate true/false; -1 unavailable. */
+    /** 1/0 DEX-bound tab-state true/false; -1 unavailable. */
     static int tabStateInitialized() {
         try {
             return ChromeHostResolver.tabStateInitialized(activity());
