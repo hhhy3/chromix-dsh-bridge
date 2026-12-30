@@ -24,7 +24,6 @@ import android.util.Log;
 import android.widget.Toast;
 
 import java.util.List;
-import java.util.WeakHashMap;
 
 /** Host UI contracts resolved from the installed APK; missing entry points fail per feature. */
 public final class ChromeUiHooks {
@@ -34,7 +33,8 @@ public final class ChromeUiHooks {
     private static final String CATEGORY_KEY = "chrome_probe_module";
     private static volatile java.lang.ref.WeakReference<Activity> lastResumed = new java.lang.ref.WeakReference<>(null);
     private static volatile java.lang.ref.WeakReference<Activity> lastTabbed = new java.lang.ref.WeakReference<>(null);
-    private static final java.util.Map<Activity, Boolean> resumedActivities = new WeakHashMap<>();
+    private static final ResumedActivities<Activity> resumedActivities = new ResumedActivities<>(
+            activity -> activity != null && !activity.isFinishing() && !activity.isDestroyed());
     private ChromeUiHooks() {}
 
     public static Activity lastResumedActivity() {
@@ -49,18 +49,7 @@ public final class ChromeUiHooks {
 
     /** True only while a Chrome Activity is actually in the resumed state. */
     public static boolean hasForegroundActivity() {
-        synchronized (resumedActivities) {
-            pruneResumedLocked();
-            return !resumedActivities.isEmpty();
-        }
-    }
-
-    private static void pruneResumedLocked() {
-        var iterator = resumedActivities.keySet().iterator();
-        while (iterator.hasNext()) {
-            Activity activity = iterator.next();
-            if (activity == null || activity.isFinishing() || activity.isDestroyed()) iterator.remove();
-        }
+        return resumedActivities.hasForeground();
     }
 
     public static Application.ActivityLifecycleCallbacks installLifecycle(NativeScriptUi ui, ScriptEngine engine, AdBlockService adblock) {
@@ -73,17 +62,12 @@ public final class ChromeUiHooks {
             }
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
-                boolean hadForeground;
-                synchronized (resumedActivities) {
-                    pruneResumedLocked();
-                    hadForeground = !resumedActivities.isEmpty();
-                    resumedActivities.put(a, Boolean.TRUE);
-                }
+                boolean becameForeground = resumedActivities.resume(a);
                 lastResumed = new java.lang.ref.WeakReference<>(a);
                 if (a.getClass().getName().endsWith("ChromeTabbedActivity")) {
                     lastTabbed = new java.lang.ref.WeakReference<>(a);
                 }
-                if (!hadForeground) {
+                if (becameForeground) {
                     try {
                         io.github.chromix.bridge.BridgeService bridge = io.github.chromix.bridge.BridgeService.current();
                         if (bridge != null) bridge.wakeUp();
@@ -94,14 +78,7 @@ public final class ChromeUiHooks {
                 safely(() -> ui.consumeExternalLaunch(a));
             }
             public void onActivityPaused(Activity a) {
-                boolean wasForeground;
-                synchronized (resumedActivities) {
-                    boolean hadForeground = !resumedActivities.isEmpty();
-                    resumedActivities.remove(a);
-                    pruneResumedLocked();
-                    wasForeground = hadForeground && resumedActivities.isEmpty();
-                }
-                if (wasForeground) {
+                if (resumedActivities.pause(a)) {
                     try {
                         io.github.chromix.bridge.BridgeService bridge = io.github.chromix.bridge.BridgeService.current();
                         if (bridge != null) bridge.wakeUp();
