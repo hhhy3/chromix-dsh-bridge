@@ -139,10 +139,12 @@ public final class ChromeHostResolver {
     public static int tabStateInitialized(Activity activity) {
         if (activity == null) return -1;
         try {
-            if (!has("tab_selector") || !has("selector_tab_state_initialized")) return -1;
+            String key = has("selector_tab_state_getter") ? "selector_tab_state_getter"
+                    : has("selector_tab_state_initialized") ? "selector_tab_state_initialized" : null;
+            if (!has("tab_selector") || key == null) return -1;
             Object selector = call("tab_selector", activity);
             if (selector == null) return -1;
-            Object value = call("selector_tab_state_initialized", selector);
+            Object value = call(key, selector);
             return value instanceof Boolean ? ((Boolean) value ? 1 : 0) : -1;
         } catch (Throwable failure) {
             return -1;
@@ -155,18 +157,9 @@ public final class ChromeHostResolver {
         try {
             Object selector = call("tab_selector", activity);
             StringBuilder out = new StringBuilder();
-            if (has("selector_tab_state_initialized")) {
-                Method method = require("selector_tab_state_initialized");
-                out.append("bound=").append(method.getDeclaringClass().getName()).append('#')
-                        .append(method.getName()).append("()");
-                try {
-                    out.append('=').append(call("selector_tab_state_initialized", selector));
-                } catch (Throwable failure) {
-                    out.append('!').append(failure.getClass().getSimpleName());
-                }
-            } else {
-                out.append("bound=unavailable");
-            }
+            appendBinding(out, "old", "selector_tab_state_initialized", selector);
+            appendBinding(out, "new", "selector_tab_state_getter", selector);
+            if (out.length() == 0) out.append("bindings=unavailable");
             out.append(" selector=").append(selector.getClass().getName());
             int count = 0;
             for (Method method : selector.getClass().getMethods()) {
@@ -183,6 +176,18 @@ public final class ChromeHostResolver {
             return out.toString();
         } catch (Throwable failure) {
             return "err=" + failure.getClass().getSimpleName();
+        }
+    }
+
+    private static void appendBinding(StringBuilder out, String label, String key, Object selector) {
+        if (!has(key)) return;
+        Method method = require(key);
+        out.append(' ').append(label).append('=').append(method.getDeclaringClass().getName()).append('#')
+                .append(method.getName()).append("()");
+        try {
+            out.append('=').append(call(key, selector));
+        } catch (Throwable failure) {
+            out.append('!').append(failure.getClass().getSimpleName());
         }
     }
 

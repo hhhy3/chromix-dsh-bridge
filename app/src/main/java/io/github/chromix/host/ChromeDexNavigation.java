@@ -6,6 +6,7 @@ import org.jf.dexlib2.iface.ClassDef;
 import org.jf.dexlib2.iface.Method;
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction;
 import org.jf.dexlib2.iface.reference.MethodReference;
+import org.jf.dexlib2.iface.reference.FieldReference;
 import static io.github.chromix.host.ChromeDexIndex.*;
 
 final class ChromeDexNavigation {
@@ -40,6 +41,7 @@ final class ChromeDexNavigation {
         index.resolve("selector_model", () -> unique(index.methods(index.require("tab_selector").result()),
                 method -> instance(method) && signature(method, MODEL, "Z")));
         index.resolve("selector_tab_state_initialized", this::selectorTabStateInitialized);
+        index.resolve("selector_tab_state_getter", this::selectorTabStateGetter);
         index.resolve("tab_creator", () -> unique(index.activityMethods(), method -> instance(method)
                 && method.getParameterTypes().equals(List.of("Z")) && method.getReturnType().startsWith("L")
                 && strings(method).contains("Attempting to access TabCreator before initialization")));
@@ -50,9 +52,7 @@ final class ChromeDexNavigation {
     }
 
     private Method selectorTabStateInitialized() {
-        Set<String> selectorTypes = new LinkedHashSet<>();
-        selectorTypes.add(index.require("tab_selector").result());
-        try { selectorTypes.add(index.require("startup_selector").result()); } catch (RuntimeException unavailable) { }
+        Set<String> selectorTypes = selectorTypes();
         Map<String, MethodReference> candidates = new LinkedHashMap<>();
         for (Method action : index.anchored("MobileMenuNewTab.BeforeTabRestore")) {
             for (MethodReference ref : index.references(action)) {
@@ -86,9 +86,61 @@ final class ChromeDexNavigation {
                 && method.getName().equals(ref.getName()) && signature(method, "Z"));
     }
 
+    private Method selectorTabStateGetter() {
+        Set<String> selectorTypes = selectorTypes();
+        Map<String, MethodReference> markers = new LinkedHashMap<>();
+        for (Method observer : index.anchored("Tabs.TabPersistentStore.StateLoaded")) {
+            for (MethodReference ref : index.references(observer)) {
+                if (!ref.getParameterTypes().isEmpty() || !"V".equals(ref.getReturnType())
+                        || !isSelectorOwner(ref.getDefiningClass(), selectorTypes)) continue;
+                markers.put(Member.of(ref, false).encode(), ref);
+            }
+        }
+        if (markers.size() != 1) throw new IllegalStateException("Tab state marker is not unique");
+        MethodReference markerRef = markers.values().iterator().next();
+        Method marker = unique(index.methods(markerRef.getDefiningClass()), method -> instance(method)
+                && method.getName().equals(markerRef.getName()) && signature(method, "V"));
+        Map<String, FieldReference> reads = booleanFieldRefs(marker, "iget-boolean");
+        Map<String, FieldReference> writes = booleanFieldRefs(marker, "iput-boolean");
+        reads.keySet().retainAll(writes.keySet());
+        if (reads.size() != 1) throw new IllegalStateException("Tab state field is not unique");
+        FieldReference stateField = reads.values().iterator().next();
+        List<Method> getters = new ArrayList<>();
+        for (Method method : index.hierarchyMethods(markerRef.getDefiningClass())) {
+            if (!instance(method) || !signature(method, "Z")) continue;
+            if (fieldReferences(method, "iget-boolean").stream().anyMatch(field -> sameField(field, stateField))) {
+                getters.add(method);
+            }
+        }
+        return unique(getters, method -> true);
+    }
+
+    private Set<String> selectorTypes() {
+        Set<String> types = new LinkedHashSet<>();
+        types.add(index.require("tab_selector").result());
+        try { types.add(index.require("startup_selector").result()); } catch (RuntimeException unavailable) { }
+        return types;
+    }
+
+    private static Map<String, FieldReference> booleanFieldRefs(Method method, String opcode) {
+        Map<String, FieldReference> fields = new LinkedHashMap<>();
+        for (FieldReference field : fieldReferences(method, opcode)) {
+            if ("Z".equals(field.getType())) fields.put(Member.of(field, false).encode(), field);
+        }
+        return fields;
+    }
+
+    private static boolean sameField(FieldReference first, FieldReference second) {
+        return first.getDefiningClass().equals(second.getDefiningClass())
+                && first.getName().equals(second.getName()) && first.getType().equals(second.getType());
+    }
+
     private boolean isSelectorBoolean(MethodReference method, Collection<String> selectorTypes) {
-        if (!method.getParameterTypes().isEmpty() || !"Z".equals(method.getReturnType())) return false;
-        String owner = method.getDefiningClass();
+        return method.getParameterTypes().isEmpty() && "Z".equals(method.getReturnType())
+                && isSelectorOwner(method.getDefiningClass(), selectorTypes);
+    }
+
+    private boolean isSelectorOwner(String owner, Collection<String> selectorTypes) {
         for (String type : selectorTypes) {
             if (owner.equals(type) || index.implementsType(owner, type) || index.implementsType(type, owner)) return true;
         }
