@@ -168,7 +168,11 @@ public final class BridgeRpcServer {
     }
 
     private void runWorker() {
-        while (running.get()) {
+        Thread self = Thread.currentThread();
+        /* When close()/start() quickly toggles the bridge, an older worker may
+         * still be inside a slow handler. It must never consume tasks for the
+         * new server generation alongside the new worker. */
+        while (running.get() && worker == self) {
             Task task;
             synchronized (lock) {
                 while (running.get() && queue.isEmpty()) {
@@ -406,7 +410,7 @@ public final class BridgeRpcServer {
     private JSONObject health() {
         JSONObject out = new JSONObject();
         try {
-            out.put("ok", true).put("name", "Chromix").put("channel", channel)
+            out.put("ok", true).put("name", "Chromix").put("channel", channel).put("pkg", channel)
                     .put("version", version).put("protocol", 1)
                     .put("foreground", foreground.getAsBoolean())
                     .put("served", served.get())

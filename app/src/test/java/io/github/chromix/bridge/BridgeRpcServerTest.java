@@ -45,6 +45,7 @@ public final class BridgeRpcServerTest {
             Response authorized = request(port, "GET", "/health", "tok-1", null);
             assertEquals(200, authorized.status);
             assertTrue(authorized.json.getBoolean("authorized"));
+            assertEquals("com.android.chrome", authorized.json.getString("pkg"));
             assertFalse(authorized.json.getBoolean("foreground"));
 
             foreground.set(true);
