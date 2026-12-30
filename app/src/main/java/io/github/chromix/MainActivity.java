@@ -338,15 +338,15 @@ public final class MainActivity extends Activity {
         int request = ++generation;
         XposedService service = app.framework;
         reader.execute(() -> {
-            String browser;
-            boolean chromeInstalled;
-            try {
-                browser = getPackageManager().getPackageInfo(ChromixPolicy.PACKAGE, 0).versionName;
-                chromeInstalled = true;
-            } catch (PackageManager.NameNotFoundException e) {
-                browser = getString(R.string.not_installed);
-                chromeInstalled = false;
+            PackageManager pm = getPackageManager();
+            String target = preferredBrowser(installedBrowsers(pm));
+            String browser = getString(R.string.not_installed);
+            if (target != null) {
+                try {
+                    browser = pm.getPackageInfo(target, 0).versionName;
+                } catch (PackageManager.NameNotFoundException ignored) { }
             }
+            boolean chromeInstalled = target != null;
             String name = getString(R.string.disconnected_label), level = "API —";
             String headline = getString(R.string.module_inactive);
             String detail = getString(R.string.activate_the_module_and_select_chrome_in_lsposed);
@@ -463,7 +463,9 @@ public final class MainActivity extends Activity {
     }
 
     private void openChrome() {
-        Intent launch = getPackageManager().getLaunchIntentForPackage(ChromixPolicy.PACKAGE);
+        PackageManager pm = getPackageManager();
+        String target = preferredBrowser(installedBrowsers(pm));
+        Intent launch = target == null ? null : pm.getLaunchIntentForPackage(target);
         if (launch == null) {
             NativeUi.snackbar(openChromeBtn, getString(R.string.chrome_launcher_unavailable), null, null);
             return;
@@ -506,9 +508,35 @@ public final class MainActivity extends Activity {
 
     private record ChromeStatus(String detail, int tone, boolean hasScope) { }
 
+    private static List<String> installedBrowsers(PackageManager pm) {
+        List<String> installed = new ArrayList<>();
+        for (String browser : ChromixPolicy.BROWSERS) {
+            try {
+                if (pm.getLaunchIntentForPackage(browser) != null) installed.add(browser);
+            } catch (RuntimeException ignored) { }
+        }
+        return installed;
+    }
+
+    static String preferredBrowser(List<String> installed) {
+        if (installed == null) return null;
+        for (String browser : ChromixPolicy.BROWSERS) {
+            if (installed.contains(browser)) return browser;
+        }
+        return null;
+    }
+
+    static boolean hasBrowserScope(List<String> scope) {
+        if (scope == null) return false;
+        for (String browser : ChromixPolicy.BROWSERS) {
+            if (scope.contains(browser)) return true;
+        }
+        return false;
+    }
+
     private ChromeStatus chromeStatus(XposedService service) {
         for (HookedTarget target : service.getRunningTargets()) {
-            if (!ChromixPolicy.PACKAGE.equals(target.getProcessName())) continue;
+            if (!ChromixPolicy.isBrowser(target.getProcessName())) continue;
             return switch (target.getState()) {
                 case UP_TO_DATE -> new ChromeStatus(getString(R.string.chrome_loaded_engine_and_bridge_ready), 2, true);
                 case STALE -> new ChromeStatus(getString(R.string.restart_chrome_to_load_the_updated_module), 1, true);
@@ -516,7 +544,7 @@ public final class MainActivity extends Activity {
                 case FAILED -> new ChromeStatus(getString(R.string.module_reload_failed_restart_chrome), 1, true);
             };
         }
-        return service.getScope().contains(ChromixPolicy.PACKAGE)
+        return hasBrowserScope(service.getScope())
                 ? new ChromeStatus(getString(R.string.chrome_scope_granted_engine_ready), 2, true)
                 : new ChromeStatus(getString(R.string.enable_the_chrome_scope_in_lsposed), 1, false);
     }
