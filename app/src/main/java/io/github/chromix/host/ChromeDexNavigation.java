@@ -41,6 +41,7 @@ final class ChromeDexNavigation {
         index.resolve("selector_model", () -> unique(index.methods(index.require("tab_selector").result()),
                 method -> instance(method) && signature(method, MODEL, "Z")));
         index.resolve("selector_tab_state_initialized", this::selectorTabStateInitialized);
+        index.resolveField("selector_tab_state_field", this::selectorTabStateField);
         index.resolve("selector_tab_state_getter", this::selectorTabStateGetter);
         index.resolve("tab_creator", () -> unique(index.activityMethods(), method -> instance(method)
                 && method.getParameterTypes().equals(List.of("Z")) && method.getReturnType().startsWith("L")
@@ -87,6 +88,24 @@ final class ChromeDexNavigation {
     }
 
     private Method selectorTabStateGetter() {
+        Method marker = selectorTabStateMarker();
+        FieldReference stateField = selectorTabStateMarkerField(marker);
+        List<Method> getters = new ArrayList<>();
+        for (Method method : hierarchyWithInterfaces(marker.getDefiningClass())) {
+            if (!instance(method) || !signature(method, "Z")) continue;
+            if (fieldReferences(method, "iget-boolean").stream().anyMatch(field -> sameField(field, stateField))) {
+                getters.add(method);
+            }
+        }
+        if (getters.size() != 1) throw new IllegalStateException("Tab state getters=" + getters.size());
+        return getters.get(0);
+    }
+
+    private FieldReference selectorTabStateField() {
+        return selectorTabStateMarkerField(selectorTabStateMarker());
+    }
+
+    private Method selectorTabStateMarker() {
         Set<String> selectorTypes = selectorTypes();
         Map<String, MethodReference> markers = new LinkedHashMap<>();
         List<Method> anchors = index.anchored("Tabs.TabPersistentStore.StateLoaded");
@@ -108,21 +127,15 @@ final class ChromeDexNavigation {
         if (markerMethods.size() != 1) {
             throw new IllegalStateException("Tab state marker implementations=" + markerMethods.size());
         }
-        Method marker = markerMethods.get(0);
+        return markerMethods.get(0);
+    }
+
+    private FieldReference selectorTabStateMarkerField(Method marker) {
         Map<String, FieldReference> reads = booleanFieldRefs(marker, "iget-boolean");
         Map<String, FieldReference> writes = booleanFieldRefs(marker, "iput-boolean");
         reads.keySet().retainAll(writes.keySet());
         if (reads.size() != 1) throw new IllegalStateException("Tab state fields=" + reads.size());
-        FieldReference stateField = reads.values().iterator().next();
-        List<Method> getters = new ArrayList<>();
-        for (Method method : hierarchyWithInterfaces(marker.getDefiningClass())) {
-            if (!instance(method) || !signature(method, "Z")) continue;
-            if (fieldReferences(method, "iget-boolean").stream().anyMatch(field -> sameField(field, stateField))) {
-                getters.add(method);
-            }
-        }
-        if (getters.size() != 1) throw new IllegalStateException("Tab state getters=" + getters.size());
-        return getters.get(0);
+        return reads.values().iterator().next();
     }
 
     private List<Method> hierarchyWithInterfaces(String type) {

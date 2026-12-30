@@ -600,5 +600,10 @@ public class ChromeDexIndexTest {
         assertEquals(base, member.owner());
         assertEquals("g", member.name());
         assertEquals("Z", member.result());
+        var fieldMember = result.members().get("selector_tab_state_field");
+        assertNotNull(result.failures().toString(), fieldMember);
+        assertEquals(base, fieldMember.owner());
+        assertEquals("f", fieldMember.name());
+        assertEquals("Z", fieldMember.result());
     }
 }
