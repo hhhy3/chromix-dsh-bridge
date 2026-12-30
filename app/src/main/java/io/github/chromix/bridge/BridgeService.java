@@ -50,6 +50,7 @@ public final class BridgeService {
     private final BridgeHttp http;
     private final BridgeCommandExecutor executor;
     private final ModuleLog log;
+    private final String hostPackage;
     private final Object lock = new Object();
     private final Object sleepLock = new Object();
     private volatile boolean wakeRequested;
@@ -75,6 +76,7 @@ public final class BridgeService {
 
     public BridgeService(Context context, ModuleLog log) {
         this.config = new BridgeConfig(context);
+        this.hostPackage = context.getPackageName();
         this.executor = new BridgeCommandExecutor(this.config, context);
         this.http = new BridgeHttp(config.port());
         this.log = log;
@@ -397,10 +399,12 @@ public final class BridgeService {
     private String pollPath() {
         String foreground = ChromeUiHooks.hasForegroundActivity() ? "1" : "0";
         try {
+            String pkg = URLEncoder.encode(hostPackage, "UTF-8");
             return "/poll?sid=" + URLEncoder.encode(config.sid(), "UTF-8")
-                    + "&v=" + EXTENSION_VERSION + "&n=Chromix&fg=" + foreground;
+                    + "&v=" + EXTENSION_VERSION + "&n=Chromix&fg=" + foreground + "&pkg=" + pkg;
         } catch (java.io.UnsupportedEncodingException impossible) {
-            return "/poll?sid=" + config.sid() + "&v=" + EXTENSION_VERSION + "&n=Chromix&fg=" + foreground;
+            return "/poll?sid=" + config.sid() + "&v=" + EXTENSION_VERSION + "&n=Chromix&fg=" + foreground
+                    + "&pkg=" + hostPackage;
         }
     }
 

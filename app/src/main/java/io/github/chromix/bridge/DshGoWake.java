@@ -3,16 +3,24 @@ package io.github.chromix.bridge;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Credentials;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.net.Uri;
 import android.os.Process;
 import android.util.Log;
+
+import io.github.chromix.core.ChromixPolicy;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 /**
  * Runs inside the DSH Go app process (Chromix LSPosed scope). The browser plugin
@@ -25,6 +33,8 @@ import java.nio.charset.StandardCharsets;
  */
 public final class DshGoWake {
     private static final String TAG = "ChromixDshWake";
+    private static final String PREFS = "chromix_wake";
+    private static final String PREF_PACKAGE = "chrome_package";
     private static volatile boolean started;
     private static volatile boolean starting;
     private static volatile String lastResult = "";
@@ -109,12 +119,14 @@ public final class DshGoWake {
                 new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
         String line = reader.readLine();
         if (line == null) return;
-        String command = line.trim();
+        String[] parts = line.trim().split("\\s+", 2);
+        String command = parts[0];
+        String target = parts.length > 1 ? parts[1].trim() : null;
         String reply;
         if ("ping".equals(command)) {
             reply = "{\"ok\":true,\"pong\":true}";
         } else if ("wake".equals(command) || "wake-chrome".equals(command)) {
-            reply = wakeChrome(context);
+            reply = wakeChrome(context, target);
         } else {
             reply = "{\"ok\":false,\"error\":\"unknown command\"}";
         }
@@ -123,26 +135,77 @@ public final class DshGoWake {
         out.flush();
     }
 
-    private static String wakeChrome(Context context) {
+    /** Candidate launch order: requested, last successful, default browser, then stable/beta/dev. */
+    static List<String> targetCandidates(String requested, String saved, String defaultBrowser) {
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        addSupported(candidates, requested);
+        addSupported(candidates, saved);
+        addSupported(candidates, defaultBrowser);
+        candidates.addAll(ChromixPolicy.BROWSERS);
+        return List.copyOf(candidates);
+    }
+
+    private static void addSupported(java.util.Set<String> candidates, String packageName) {
+        if (ChromixPolicy.isBrowser(packageName)) candidates.add(packageName);
+    }
+
+    private static String wakeChrome(Context context, String requested) {
+        List<String> candidates = targetCandidates(requested, savedPackage(context), defaultBrowserPackage(context));
+        for (String target : candidates) {
+            if (startChrome(context, target)) {
+                savePackage(context, target);
+                lastResult = "started:" + target;
+                return "{\"ok\":true,\"package\":\"" + target + "\"}";
+            }
+        }
+        lastResult = "failed:start-failed";
+        Log.w(TAG, "start Chrome failed for " + candidates);
+        return "{\"ok\":false,\"error\":\"start-failed\"}";
+    }
+
+    private static boolean startChrome(Context context, String target) {
         Intent intent = null;
         try {
-            intent = context.getPackageManager().getLaunchIntentForPackage(WakeProtocol.CHROME_PACKAGE);
+            intent = context.getPackageManager().getLaunchIntentForPackage(target);
         } catch (Throwable ignored) { }
         if (intent == null) {
             intent = new Intent(Intent.ACTION_MAIN)
                     .addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setPackage(WakeProtocol.CHROME_PACKAGE);
+                    .setPackage(target);
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         intent.putExtra(WakeProtocol.EXTRA_OPEN_FREEFORM, true);
         try {
             context.startActivity(intent);
-            lastResult = "started";
-            return "{\"ok\":true}";
+            return true;
         } catch (Throwable failure) {
-            lastResult = "failed:" + failure.getClass().getSimpleName();
-            Log.w(TAG, "start Chrome failed: " + failure.getClass().getSimpleName());
-            return "{\"ok\":false,\"error\":\"start-failed\"}";
+            return false;
         }
+    }
+
+    private static String defaultBrowserPackage(Context context) {
+        try {
+            Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/"));
+            probe.addCategory(Intent.CATEGORY_BROWSABLE);
+            ResolveInfo info = context.getPackageManager().resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY);
+            if (info != null && info.activityInfo != null) return info.activityInfo.packageName;
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    private static String savedPackage(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            return prefs.getString(PREF_PACKAGE, null);
+        } catch (Throwable failure) {
+            return null;
+        }
+    }
+
+    private static void savePackage(Context context, String packageName) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            prefs.edit().putString(PREF_PACKAGE, packageName).apply();
+        } catch (Throwable ignored) { }
     }
 }

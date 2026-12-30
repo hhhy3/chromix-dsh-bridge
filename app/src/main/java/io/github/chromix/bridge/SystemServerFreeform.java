@@ -22,8 +22,8 @@ import io.github.libxposed.api.XposedInterface;
  * marker placed by DshGoWake for our own Chrome wake, then replaces that request's
  * options with HyperOS freeform options before the launch proceeds.
  *
- * The hook only changes requests carrying our private marker and targeting
- * Chrome; every other Activity start is untouched.
+ * The hook only changes requests carrying our private marker and targeting a
+ * supported Chrome channel; every other Activity start is untouched.
  */
 public final class SystemServerFreeform {
     private static final String TAG = "ChromixFreeform";
@@ -140,7 +140,7 @@ public final class SystemServerFreeform {
             if (!ChromixPolicy.DSH_GO.equals(caller)) return;
             intent.removeExtra(WakeProtocol.EXTRA_OPEN_FREEFORM);
             String target = targetPackage(intent, request);
-            if (!WakeProtocol.CHROME_PACKAGE.equals(target)) return;
+            if (!ChromixPolicy.isBrowser(target)) return;
 
             Object service = serviceField.get(starter);
             if (service == null) return;
