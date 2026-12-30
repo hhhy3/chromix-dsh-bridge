@@ -105,9 +105,10 @@ final class BridgeCommandExecutor {
         long entered = System.nanoTime();
         boolean canWait = Looper.myLooper() != Looper.getMainLooper();
         long emptyDeadline = entered + 2_000_000_000L;
-        long restoreDeadline = entered + 10_000_000_000L;
+        long restoreDeadline = entered + 15_000_000_000L;
         List<BridgeTabs.Tab> tabs;
         int pendingTabs = 0;
+        int tabState = -1;
         while (true) {
             tabs = onMain(() -> BridgeTabs.list(targets));
             if (!canWait) break;
@@ -117,7 +118,8 @@ final class BridgeCommandExecutor {
                 continue;
             }
             pendingTabs = onMain(BridgeTabs::pendingRestoreCount);
-            if (pendingTabs <= 0 || System.nanoTime() >= restoreDeadline) break;
+            tabState = onMain(BridgeTabs::tabStateInitialized);
+            if (!(pendingTabs > 0 || tabState == 0) || System.nanoTime() >= restoreDeadline) break;
             pauseForTabs();
         }
         if (tabs.isEmpty()) {
@@ -125,6 +127,15 @@ final class BridgeCommandExecutor {
         }
         final List<BridgeTabs.Tab> found = tabs;
         final int pendingLeft = pendingTabs;
+        final int tabStateLeft = tabState;
+        int[] modelCounts;
+        try {
+            modelCounts = onMain(BridgeTabs::modelTabCounts);
+        } catch (Throwable failure) {
+            modelCounts = new int[]{-1, -1};
+        }
+        final int regularModelTabs = modelCounts[0];
+        final int incognitoModelTabs = modelCounts[1];
         long listed = System.nanoTime();
         return onMain(() -> {
             int agent = agentTabId.get();
@@ -164,7 +175,8 @@ final class BridgeCommandExecutor {
             long buildMs = (finished - listed) / 1_000_000L;
             if (list.length() >= 20 || waitMs + readMs + buildMs >= 200) {
                 BridgeDiag.info("tabs.list count=" + list.length() + " pendingTabs=" + pendingLeft
-                        + " waitMs=" + waitMs
+                        + " tabState=" + tabStateLeft + " modelTabs=" + regularModelTabs
+                        + "/" + incognitoModelTabs + " waitMs=" + waitMs
                         + " readMs=" + readMs + " buildMs=" + buildMs);
             }
             return result;

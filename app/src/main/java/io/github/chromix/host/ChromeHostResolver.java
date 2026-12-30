@@ -119,19 +119,32 @@ public final class ChromeHostResolver {
                         (Field) bind(members.get("startup_privacy"), loader), (Field) bind(members.get("startup_merge"), loader)) : null);
     }
 
-    /** Number of tabs Chrome still has queued for startup restoration, or 0 when unavailable/done. */
+    /** Number of tabs Chrome still has queued for startup restoration, or -1 when unavailable. */
     public static int pendingTabRestores(Activity activity) {
-        if (activity == null) return 0;
+        if (activity == null) return -1;
         if (!has("startup_load_state") || !has("startup_selector") || !has("startup_private")
                 || !has("startup_orchestrator")
-                || !StartupTabQueue.KEYS.stream().allMatch(ChromeHostResolver::has)) return 0;
+                || !StartupTabQueue.KEYS.stream().allMatch(ChromeHostResolver::has)) return -1;
         try {
             StartupNewTab.Target target = startupTarget(activity, false, true);
-            if (target == null || target.orchestrator() == null || target.pending() == null) return 0;
+            if (target == null || target.orchestrator() == null || target.pending() == null) return -1;
             Object orchestrator = target.orchestrator().get(activity);
-            return Math.max(0, target.pending().pendingCount(orchestrator));
+            return target.pending().pendingCount(orchestrator);
         } catch (Throwable failure) {
-            return 0;
+            return -1;
+        }
+    }
+
+    /** 1 when Chrome reports tab state initialized, 0 while restoring, -1 when unavailable. */
+    public static int tabStateInitialized(Activity activity) {
+        if (activity == null) return -1;
+        try {
+            Object selector = call("tab_selector", activity);
+            Method method = HostReflection.publicMethod(selector.getClass(), "isTabStateInitialized");
+            Object value = method.invoke(selector);
+            return value instanceof Boolean ? ((Boolean) value ? 1 : 0) : -1;
+        } catch (Throwable failure) {
+            return -1;
         }
     }
 

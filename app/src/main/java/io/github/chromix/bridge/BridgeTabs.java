@@ -72,8 +72,32 @@ final class BridgeTabs {
         try {
             return ChromeHostResolver.pendingTabRestores(activity());
         } catch (Throwable failure) {
-            return 0;
+            return -1;
         }
+    }
+
+    /** 1 when Chrome reports tab state initialized, 0 while restoring, -1 when unavailable. */
+    static int tabStateInitialized() {
+        try {
+            return ChromeHostResolver.tabStateInitialized(activity());
+        } catch (Throwable failure) {
+            return -1;
+        }
+    }
+
+    /** Diagnostic per-model tab counts; -1 means the model count could not be read. */
+    static int[] modelTabCounts() {
+        int[] counts = {-1, -1};
+        try {
+            Activity activity = activity();
+            for (int i = 0; i < 2; i++) {
+                try {
+                    Object model = ChromeHost.model(activity, i == 1);
+                    if (model != null) counts[i] = ChromeHost.tabCount(model);
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) { }
+        return counts;
     }
 
     private static List<Tab> list(Activity activity, Map<Integer, CdpClient.Target> targets) throws BridgeCommandException {
