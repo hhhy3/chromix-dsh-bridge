@@ -43,6 +43,8 @@ Chromix can act as a native “virtual browser extension” for [dsh-go-browse-u
 
 `history.search` and `bookmarks.search` are supported as read-only lookups: the former reads Chrome's local history database, the latter reads the newer `AccountBookmarks` file (falling back to `Bookmarks` on older builds). `tab.group` remains unavailable because Android Chrome has no tab-group API; cookie values stay outside the model, screenshots are returned as saved file paths, and outbound results use the dsh-go-browse-use masking rules. Tokens live in Chrome's private settings and traffic stays on loopback.
 
+Wake targets include Chrome Stable, Beta and Dev (`com.android.chrome` / `com.chrome.beta` / `com.chrome.dev`): bridge commands prefer the most recently reported channel, and the last successfully woken channel is remembered when several are installed. The system-server freeform injection only applies to Chrome launches from DSH Go carrying an internal marker. Full adaptation remains based on Chrome Stable.
+
 ## Quick start
 
 **Requirements**: Android 9+ (`arm64-v8a`), LSPosed (API 102), and Google Chrome Stable (`com.android.chrome`).

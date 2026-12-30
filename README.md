@@ -43,6 +43,8 @@ Chromix 可以在 Android Chrome 进程内充当 [dsh-go-browse-use](https://git
 
 `history.search`、`bookmarks.search` 已支持只读查询：前者读取 Chrome 本地历史记录数据库，后者读取新版 Chrome 的 `AccountBookmarks`（旧版回退 `Bookmarks`）。`tab.group` 仍不可用，因为 Android Chrome 没有标签组 API；`cookie` 仍只回传元数据，截图会保存为文件路径，页面结果沿用 dsh-go-browse-use 的脱敏规则。桥接令牌只保存在 Chrome 的私有设置中，通信只走本机回环地址。
 
+唤醒目标支持 Chrome 正式版、Beta 和 Dev（`com.android.chrome` / `com.chrome.beta` / `com.chrome.dev`）：处理桥接的命令时会优先打开最近上报的渠道；同时安装多个渠道时，记住上次成功唤醒的渠道。系统框架的小窗注入仅作用于 DSH Go 发起、带内部标记的 Chrome 启动。完整适配仍以稳定版为准。
+
 ## 快速开始
 
 **环境要求**：Android 9+（`arm64-v8a`）、LSPosed（API 102）、Google Chrome 稳定版（`com.android.chrome`）。
