@@ -24,6 +24,7 @@ import android.util.Log;
 import android.widget.Toast;
 
 import java.util.List;
+import java.util.WeakHashMap;
 
 /** Host UI contracts resolved from the installed APK; missing entry points fail per feature. */
 public final class ChromeUiHooks {
@@ -33,7 +34,7 @@ public final class ChromeUiHooks {
     private static final String CATEGORY_KEY = "chrome_probe_module";
     private static volatile java.lang.ref.WeakReference<Activity> lastResumed = new java.lang.ref.WeakReference<>(null);
     private static volatile java.lang.ref.WeakReference<Activity> lastTabbed = new java.lang.ref.WeakReference<>(null);
-    private static volatile java.lang.ref.WeakReference<Activity> resumedNow = new java.lang.ref.WeakReference<>(null);
+    private static final java.util.Map<Activity, Boolean> resumedActivities = new WeakHashMap<>();
     private ChromeUiHooks() {}
 
     public static Activity lastResumedActivity() {
@@ -48,8 +49,18 @@ public final class ChromeUiHooks {
 
     /** True only while a Chrome Activity is actually in the resumed state. */
     public static boolean hasForegroundActivity() {
-        Activity activity = resumedNow.get();
-        return activity != null && !activity.isFinishing() && !activity.isDestroyed();
+        synchronized (resumedActivities) {
+            pruneResumedLocked();
+            return !resumedActivities.isEmpty();
+        }
+    }
+
+    private static void pruneResumedLocked() {
+        var iterator = resumedActivities.keySet().iterator();
+        while (iterator.hasNext()) {
+            Activity activity = iterator.next();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) iterator.remove();
+        }
     }
 
     public static Application.ActivityLifecycleCallbacks installLifecycle(NativeScriptUi ui, ScriptEngine engine, AdBlockService adblock) {
@@ -62,11 +73,13 @@ public final class ChromeUiHooks {
             }
             public void onActivityStarted(Activity a) {}
             public void onActivityResumed(Activity a) {
-                Activity previous = resumedNow.get();
-                boolean hadForeground = previous != null
-                        && !previous.isFinishing() && !previous.isDestroyed();
+                boolean hadForeground;
+                synchronized (resumedActivities) {
+                    pruneResumedLocked();
+                    hadForeground = !resumedActivities.isEmpty();
+                    resumedActivities.put(a, Boolean.TRUE);
+                }
                 lastResumed = new java.lang.ref.WeakReference<>(a);
-                resumedNow = new java.lang.ref.WeakReference<>(a);
                 if (a.getClass().getName().endsWith("ChromeTabbedActivity")) {
                     lastTabbed = new java.lang.ref.WeakReference<>(a);
                 }
@@ -81,11 +94,12 @@ public final class ChromeUiHooks {
                 safely(() -> ui.consumeExternalLaunch(a));
             }
             public void onActivityPaused(Activity a) {
-                Activity current = resumedNow.get();
-                boolean wasForeground = current == a
-                        && !a.isFinishing() && !a.isDestroyed();
-                if (current == a) {
-                    resumedNow = new java.lang.ref.WeakReference<>(null);
+                boolean wasForeground;
+                synchronized (resumedActivities) {
+                    boolean hadForeground = !resumedActivities.isEmpty();
+                    resumedActivities.remove(a);
+                    pruneResumedLocked();
+                    wasForeground = hadForeground && resumedActivities.isEmpty();
                 }
                 if (wasForeground) {
                     try {
