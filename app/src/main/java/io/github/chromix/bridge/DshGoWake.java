@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 public final class DshGoWake {
     private static final String TAG = "ChromixDshWake";
     private static volatile boolean started;
+    private static volatile boolean starting;
     private static volatile String lastResult = "";
 
     private DshGoWake() { }
@@ -33,21 +34,41 @@ public final class DshGoWake {
     public static String lastResult() { return lastResult; }
 
     public static void install(Context context) {
-        if (context == null || started) return;
-        started = true;
+        if (context == null) return;
+        synchronized (DshGoWake.class) {
+            if (started || starting) return;
+            starting = true;
+        }
         Context application = context.getApplicationContext() == null ? context : context.getApplicationContext();
         Thread thread = new Thread(() -> serve(application), "chromix-dshgo-wake");
         thread.setDaemon(true);
-        thread.start();
+        try {
+            thread.start();
+        } catch (Throwable failure) {
+            synchronized (DshGoWake.class) { starting = false; }
+            Log.w(TAG, "start failed: " + failure.getClass().getSimpleName());
+        }
     }
 
     private static void serve(Context context) {
-        LocalServerSocket server;
-        try {
-            server = new LocalServerSocket(WakeProtocol.SOCKET_NAME);
-        } catch (Throwable failure) {
-            Log.w(TAG, "listen failed: " + failure.getClass().getSimpleName());
-            return;
+        long retryDelayMs = 1000L;
+        LocalServerSocket server = null;
+        while (server == null) {
+            try {
+                server = new LocalServerSocket(WakeProtocol.SOCKET_NAME);
+            } catch (Throwable failure) {
+                Log.w(TAG, "listen failed: " + failure.getClass().getSimpleName()
+                        + "; retry in " + retryDelayMs + "ms");
+                if (!pause(retryDelayMs)) {
+                    synchronized (DshGoWake.class) { starting = false; }
+                    return;
+                }
+                retryDelayMs = nextRetryDelayMs(retryDelayMs);
+            }
+        }
+        synchronized (DshGoWake.class) {
+            started = true;
+            starting = false;
         }
         Log.i(TAG, "listening " + WakeProtocol.SOCKET_NAME);
         while (true) {
@@ -66,6 +87,20 @@ public final class DshGoWake {
             } finally {
                 if (client != null) try { client.close(); } catch (Throwable ignored) { }
             }
+        }
+    }
+
+    static long nextRetryDelayMs(long currentDelayMs) {
+        return Math.min(Math.max(1000L, currentDelayMs) * 2L, 30000L);
+    }
+
+    private static boolean pause(long ms) {
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

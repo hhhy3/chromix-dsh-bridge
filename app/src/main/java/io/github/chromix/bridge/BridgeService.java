@@ -208,7 +208,8 @@ public final class BridgeService {
                         continue;
                     }
                     updateHealth(health.json);
-                    if (health.json.optInt("paired", 0) == 0) {
+                    int pairedCount = health.json.optInt("paired", 0);
+                    if (pairedCount == 0) {
                         updateStatus(BridgeStatus.State.AUTO_PAIRING, "桥接没有已配对实例");
                         PairResult pairedNow = autoPair();
                         if (pairedNow.ok) {
@@ -222,7 +223,16 @@ public final class BridgeService {
                         continue;
                     }
                     updateStatus(BridgeStatus.State.WAITING_CODE,
-                            "桥接已有 " + health.json.optInt("paired", 0) + " 个已配对实例，请输入 6 位配对码");
+                            "桥接已有 " + pairedCount + " 个已配对实例，等待配对窗口或 6 位配对码");
+                    /* The bridge may still have tokens for other clients while
+                     * the user opens a one-shot auto-pair window for this Chrome.
+                     * Try the window, falling back to the manual code path. */
+                    PairResult pairedNow = autoPair();
+                    if (pairedNow.ok) {
+                        backoff = 1000L;
+                        updateStatus(BridgeStatus.State.CONNECTED, "自动配对完成");
+                        continue;
+                    }
                     backoff = sleep(1000L, 1000L);
                     continue;
                 }
