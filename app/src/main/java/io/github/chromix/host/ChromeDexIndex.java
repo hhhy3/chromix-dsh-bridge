@@ -21,7 +21,7 @@ import java.util.function.Predicate;
 
 /** Offline DEX discovery. No host class loading, JNI invocation, or version/name guesses. */
 public final class ChromeDexIndex {
-    public static final int SCHEMA = 51;
+    public static final int SCHEMA = 52;
     static final String TABBED = "Lorg/chromium/chrome/browser/ChromeTabbedActivity;";
     static final String TAB = "Lorg/chromium/chrome/browser/tab/Tab;";
     static final String MODEL = "Lorg/chromium/chrome/browser/tabmodel/TabModel;";
@@ -35,7 +35,7 @@ public final class ChromeDexIndex {
     static final String BROWSER_CONTEXT = "Lorg/chromium/content_public/browser/BrowserContextHandle;";
     static final String PREF_SERVICE = "Lorg/chromium/components/prefs/PrefService;";
     static final String DO_NOT_TRACK_SETTINGS = "Lorg/chromium/chrome/browser/privacy/settings/DoNotTrackSettings;";
-    public static final String[] KEYS = {"resume_created_contents", "replace_warmup_entry", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model", "selector_tab_state_initialized", "selector_tab_state_field", "selector_tab_state_getter",
+    public static final String[] KEYS = {"resume_created_contents", "replace_warmup_entry", "contents_warm_renderer", "activity_tab", "activity_from_contents", "tab_selector", "selector_model", "selector_tab_state_field",
             "startup_ntp", "startup_selector", "startup_private",
             "startup_orchestrator", "startup_load_state", "startup_last_url",
             "homepage_manager", "homepage_url",
@@ -229,7 +229,6 @@ public final class ChromeDexIndex {
             " did not call through to super.onPause()",
             " did not call through to super.onDestroyView()",
             "MobileMenuDefaultBrowserPromoShown",
-            "MobileMenuNewTab.BeforeTabRestore",
             "Tabs.TabPersistentStore.StateLoaded",
             "SearchEngine_ManualChange",
             "), is managed=",

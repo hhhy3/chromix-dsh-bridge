@@ -113,7 +113,10 @@ final class BridgeCommandExecutor {
         while (true) {
             tabs = onMain(() -> BridgeTabs.list(targets));
             if (tabs.isEmpty()) {
-                if (!canWait || System.nanoTime() >= emptyDeadline) break;
+                if (!canWait) break;
+                tabState = onMain(BridgeTabs::tabStateInitialized);
+                long emptyWait = tabState == 0 ? restoreDeadline : emptyDeadline;
+                if (System.nanoTime() >= emptyWait) break;
                 pauseForTabs();
                 continue;
             }
@@ -130,13 +133,6 @@ final class BridgeCommandExecutor {
         final List<BridgeTabs.Tab> found = tabs;
         final int pendingLeft = pendingTabs;
         final int tabStateLeft = tabState;
-        String debug;
-        try {
-            debug = onMain(BridgeTabs::tabStateDebug);
-        } catch (Throwable failure) {
-            debug = "err=" + failure.getClass().getSimpleName();
-        }
-        final String tabStateDebug = debug.length() > 600 ? debug.substring(0, 600) : debug;
         int[] modelCounts;
         try {
             modelCounts = onMain(BridgeTabs::modelTabCounts);
@@ -185,7 +181,7 @@ final class BridgeCommandExecutor {
             if (list.length() >= 20 || waitMs + readMs + buildMs >= 200) {
                 BridgeDiag.info("tabs.list count=" + list.length() + " pendingTabs=" + pendingLeft
                         + " tabState=" + tabStateLeft + " modelTabs=" + regularModelTabs
-                        + "/" + incognitoModelTabs + " stateDebug=" + tabStateDebug + " waitMs=" + waitMs
+                        + "/" + incognitoModelTabs + " waitMs=" + waitMs
                         + " readMs=" + readMs + " buildMs=" + buildMs);
             }
             return result;

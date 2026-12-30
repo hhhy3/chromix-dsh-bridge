@@ -40,9 +40,7 @@ final class ChromeDexNavigation {
                 && strings(method).contains("Attempting to access TabModelSelector before initialization")));
         index.resolve("selector_model", () -> unique(index.methods(index.require("tab_selector").result()),
                 method -> instance(method) && signature(method, MODEL, "Z")));
-        index.resolve("selector_tab_state_initialized", this::selectorTabStateInitialized);
         index.resolveField("selector_tab_state_field", this::selectorTabStateField);
-        index.resolve("selector_tab_state_getter", this::selectorTabStateGetter);
         index.resolve("tab_creator", () -> unique(index.activityMethods(), method -> instance(method)
                 && method.getParameterTypes().equals(List.of("Z")) && method.getReturnType().startsWith("L")
                 && strings(method).contains("Attempting to access TabCreator before initialization")));
@@ -50,55 +48,6 @@ final class ChromeDexNavigation {
         index.resolve("resume_created_contents", this::resumeCreatedContents);
         index.resolve("create_tab", () -> unique(index.methods(index.require("tab_creator").result()), method -> instance(method)
                 && signature(method, TAB, "Lorg/chromium/content_public/browser/LoadUrlParams;", "I", TAB, "I")));
-    }
-
-    private Method selectorTabStateInitialized() {
-        Set<String> selectorTypes = selectorTypes();
-        Map<String, MethodReference> candidates = new LinkedHashMap<>();
-        for (Method action : index.anchored("MobileMenuNewTab.BeforeTabRestore")) {
-            for (MethodReference ref : index.references(action)) {
-                if (isSelectorBoolean(ref, selectorTypes)) candidates.put(Member.of(ref, false).encode(), ref);
-            }
-        }
-        if (candidates.size() != 1) {
-            candidates.clear();
-            try {
-                Method init = unique(index.activityMethods(), method -> instance(method)
-                        && strings(method).containsAll(List.of(
-                        "ChromeTabbedActivity.initializeState", "no-restore-state")));
-                Member load = index.require("startup_load_state");
-                boolean afterLoad = false;
-                for (var ins : init.getImplementation().getInstructions()) {
-                    if (!(ins instanceof ReferenceInstruction reference)
-                            || !(reference.getReference() instanceof MethodReference call)) continue;
-                    if (afterLoad) {
-                        afterLoad = false;
-                        if (isSelectorBoolean(call, selectorTypes)) candidates.put(Member.of(call, false).encode(), call);
-                    }
-                    if (Member.of(call, false).equals(load)) afterLoad = true;
-                }
-            } catch (RuntimeException unavailable) {
-                // The menu action anchor is the primary binding; this is only a fallback.
-            }
-        }
-        if (candidates.size() != 1) throw new IllegalStateException("Tab state initialized method is not unique");
-        MethodReference ref = candidates.values().iterator().next();
-        return unique(index.methods(ref.getDefiningClass()), method -> instance(method)
-                && method.getName().equals(ref.getName()) && signature(method, "Z"));
-    }
-
-    private Method selectorTabStateGetter() {
-        Method marker = selectorTabStateMarker();
-        FieldReference stateField = selectorTabStateMarkerField(marker);
-        List<Method> getters = new ArrayList<>();
-        for (Method method : hierarchyWithInterfaces(marker.getDefiningClass())) {
-            if (!instance(method) || !signature(method, "Z")) continue;
-            if (fieldReferences(method, "iget-boolean").stream().anyMatch(field -> sameField(field, stateField))) {
-                getters.add(method);
-            }
-        }
-        if (getters.size() != 1) throw new IllegalStateException("Tab state getters=" + getters.size());
-        return getters.get(0);
     }
 
     private FieldReference selectorTabStateField() {
@@ -170,11 +119,6 @@ final class ChromeDexNavigation {
     private static boolean sameField(FieldReference first, FieldReference second) {
         return first.getDefiningClass().equals(second.getDefiningClass())
                 && first.getName().equals(second.getName()) && first.getType().equals(second.getType());
-    }
-
-    private boolean isSelectorBoolean(MethodReference method, Collection<String> selectorTypes) {
-        return method.getParameterTypes().isEmpty() && "Z".equals(method.getReturnType())
-                && isSelectorOwner(method.getDefiningClass(), selectorTypes);
     }
 
     private boolean isSelectorOwner(String owner, Collection<String> selectorTypes) {

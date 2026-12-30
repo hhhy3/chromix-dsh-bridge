@@ -85,14 +85,6 @@ final class BridgeTabs {
         }
     }
 
-    static String tabStateDebug() {
-        try {
-            return ChromeHostResolver.tabStateDebug(activity());
-        } catch (Throwable failure) {
-            return "err=" + failure.getClass().getSimpleName();
-        }
-    }
-
     /** Diagnostic per-model tab counts; -1 means the model count could not be read. */
     static int[] modelTabCounts() {
         int[] counts = {-1, -1};

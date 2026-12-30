@@ -135,86 +135,17 @@ public final class ChromeHostResolver {
         }
     }
 
-    /** 1/0 for the DEX-bound TabModelSelector state getter, -1 when unavailable. */
+    /** 1/0 for the DEX-bound TabModelSelector state field, -1 when unavailable. */
     public static int tabStateInitialized(Activity activity) {
         if (activity == null) return -1;
         try {
-            if (!has("tab_selector")) return -1;
+            if (!has("tab_selector") || !has("selector_tab_state_field")) return -1;
             Object selector = call("tab_selector", activity);
             if (selector == null) return -1;
-            if (has("selector_tab_state_field")) {
-                Object value = get("selector_tab_state_field", selector);
-                return value instanceof Boolean ? ((Boolean) value ? 1 : 0) : -1;
-            }
-            String key = has("selector_tab_state_getter") ? "selector_tab_state_getter"
-                    : has("selector_tab_state_initialized") ? "selector_tab_state_initialized" : null;
-            if (key == null) return -1;
-            Object value = call(key, selector);
+            Object value = get("selector_tab_state_field", selector);
             return value instanceof Boolean ? ((Boolean) value ? 1 : 0) : -1;
         } catch (Throwable failure) {
             return -1;
-        }
-    }
-
-    /** Diagnostic detail for the bound tab-state binding and selector boolean getters. */
-    public static String tabStateDebug(Activity activity) {
-        if (activity == null) return "activity=null";
-        try {
-            Object selector = call("tab_selector", activity);
-            StringBuilder out = new StringBuilder();
-            appendFieldBinding(out, "field", "selector_tab_state_field", selector);
-            appendBinding(out, "old", "selector_tab_state_initialized", selector);
-            appendBinding(out, "new", "selector_tab_state_getter", selector);
-            if (out.length() == 0) out.append("bindings=unavailable");
-            String fieldFailure = resolutionFailure("selector_tab_state_field");
-            if (!fieldFailure.isEmpty()) out.append(" fieldFailure=").append(fieldFailure);
-            String newFailure = resolutionFailure("selector_tab_state_getter");
-            if (!newFailure.isEmpty()) out.append(" newFailure=").append(newFailure);
-            out.append(" selector=").append(selector.getClass().getName());
-            int count = 0;
-            for (Method method : selector.getClass().getMethods()) {
-                if (method.getParameterCount() != 0 || method.getReturnType() != boolean.class
-                        || Modifier.isStatic(method.getModifiers())) continue;
-                if (count++ >= 20) break;
-                try {
-                    method.setAccessible(true);
-                    out.append(' ').append(method.getName()).append('=').append(method.invoke(selector));
-                } catch (Throwable failure) {
-                    out.append(' ').append(method.getName()).append("=ERR");
-                }
-            }
-            return out.toString();
-        } catch (Throwable failure) {
-            return "err=" + failure.getClass().getSimpleName();
-        }
-    }
-
-    private static void appendFieldBinding(StringBuilder out, String label, String key, Object selector) {
-        if (!has(key)) return;
-        Field field = requireField(key);
-        out.append(' ').append(label).append('=').append(field.getDeclaringClass().getName()).append('#')
-                .append(field.getName());
-        try {
-            out.append('=').append(get(key, selector));
-        } catch (Throwable failure) {
-            out.append('!').append(failure.getClass().getSimpleName());
-        }
-    }
-
-    public static String resolutionFailure(String key) {
-        String reason = failures.get(key);
-        return reason == null ? "" : reason;
-    }
-
-    private static void appendBinding(StringBuilder out, String label, String key, Object selector) {
-        if (!has(key)) return;
-        Method method = require(key);
-        out.append(' ').append(label).append('=').append(method.getDeclaringClass().getName()).append('#')
-                .append(method.getName()).append("()");
-        try {
-            out.append('=').append(call(key, selector));
-        } catch (Throwable failure) {
-            out.append('!').append(failure.getClass().getSimpleName());
         }
     }
 
