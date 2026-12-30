@@ -35,11 +35,11 @@
 
 ## dsh-go browser bridge
 
-Chromix can act as a native “virtual browser extension” for [dsh-go-browse-use](https://github.com/YOUNG-FELIX/dsh-go-browse-use) inside Android Chrome, so no real Chrome extension support is needed:
+Chromix serves a local RPC endpoint inside Android Chrome for [dsh-go-browse-use](https://github.com/YOUNG-FELIX/dsh-go-browse-use) 1.16+ (B1), so no real Chrome extension support is needed:
 
-1. Open **dsh-go-browse-use** in dsh-go and turn on its **Browser bridge** panel (loopback `127.0.0.1:8790`).
-2. Chromix connects automatically. If the bridge has no paired instance yet it auto-pairs; otherwise enter the 6-digit pairing code under **Settings → chromix → Module settings → DSH browser bridge**.
-3. Use the existing dsh-go `browser` tool as usual (`tabs`, `text`, `snapshot`, `click`, `fill`, `eval`, `goto`, `shot`, `cookies`, `fetch`, and more).
+1. Open **dsh-go-browse-use** in dsh-go and turn on its **Browser bridge** panel. Pairing and token renewal still use loopback `127.0.0.1:8790`.
+2. Chromix pairs automatically when the bridge opens its pairing window, or enter the 6-digit code under **Settings → chromix → Module settings → DSH browser bridge**. Once paired, Chromix listens for local RPC on `127.0.0.1:8791` (Stable) / `8792` (Beta) / `8793` (Dev); every request must carry the same pairing token.
+3. Use the existing dsh-go `browser` tool as usual (`tabs`, `text`, `snapshot`, `click`, `fill`, `eval`, `goto`, `shot`, `cookies`, `fetch`, and more). Chromix executes commands directly; the plugin no longer polls for commands.
 
 `history.search` and `bookmarks.search` are supported as read-only lookups: the former reads Chrome's local history database, the latter reads the newer `AccountBookmarks` file (falling back to `Bookmarks` on older builds). `tab.group` remains unavailable because Android Chrome has no tab-group API; cookie values stay outside the model, screenshots are returned as saved file paths, and outbound results use the dsh-go-browse-use masking rules. Tokens live in Chrome's private settings and traffic stays on loopback.
 

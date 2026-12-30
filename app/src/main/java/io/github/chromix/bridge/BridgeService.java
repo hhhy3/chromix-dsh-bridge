@@ -10,17 +10,16 @@ import io.github.chromix.ui.ChromeUiHooks;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.net.URLEncoder;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * dsh-go-browse-use's "virtual extension" inside Chrome.
+ * dsh-go browser bridge for Android Chrome.
  *
- * The bridge remains unchanged: this service pairs for a token, long-polls
- * /poll, executes the command through Chromix, and posts /result. Tokens
- * stay in Chrome's private SharedPreferences and are never logged.
+ * B1: Chrome hosts a token-protected loopback RPC server (8791 stable,
+ * 8792 Beta, 8793 Dev) and dsh-go-browse-use calls it directly. The pairing
+ * token is the existing bridge token: this service still talks to the
+ * dsh-go bridge on 8790 to pair, rotate the token and verify revocation,
+ * but no /poll command loop runs.
  */
 public final class BridgeService {
     public static final class PairResult {
@@ -37,8 +36,8 @@ public final class BridgeService {
 
     private static final String EXTENSION_VERSION = "1.16.0";
     private static final String ORIGIN = "chrome-extension://chromix.local";
-    private static final int RECENT_LIMIT = 64;
-    private static final int MAX_RECENT_CHARS = 256 * 1024;
+    private static final long ROTATE_MARGIN_MS = 60 * 60 * 1000L;
+    private static final long HEARTBEAT_MS = 60 * 1000L;
 
     private static volatile BridgeService current;
 
@@ -51,17 +50,11 @@ public final class BridgeService {
     private final BridgeCommandExecutor executor;
     private final ModuleLog log;
     private final String hostPackage;
+    private final BridgeRpcServer rpc;
     private final Object lock = new Object();
     private final Object sleepLock = new Object();
-    private volatile boolean wakeRequested;
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private final Map<String, JSONObject> recent = new LinkedHashMap<String, JSONObject>(RECENT_LIMIT + 1, 0.75f, false) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, JSONObject> eldest) {
-            return size() > RECENT_LIMIT;
-        }
-    };
-
+    private volatile boolean wakeRequested;
     private volatile Thread worker;
     private volatile BridgeStatus.State state;
     private volatile String detail = "";
@@ -80,6 +73,8 @@ public final class BridgeService {
         this.executor = new BridgeCommandExecutor(this.config, context);
         this.http = new BridgeHttp(config.port());
         this.log = log;
+        this.rpc = new BridgeRpcServer(hostPackage, EXTENSION_VERSION, config::token,
+                config::tokenExpiresAt, ChromeUiHooks::hasForegroundActivity, this::executeRpc);
         this.state = config.enabled() ? BridgeStatus.State.WAITING_BRIDGE : BridgeStatus.State.DISABLED;
         publishStatus();
         current = this;
@@ -99,7 +94,7 @@ public final class BridgeService {
         boolean previous = config.enabled();
         config.setEnabled(enabled);
         if (!enabled) {
-            running.set(false);
+            stop();
             updateStatus(BridgeStatus.State.DISABLED, "");
             return;
         }
@@ -125,17 +120,19 @@ public final class BridgeService {
 
     public void stop() {
         running.set(false);
+        synchronized (sleepLock) {
+            wakeRequested = true;
+            sleepLock.notifyAll();
+        }
+        rpc.close();
     }
 
-    /** Called when Chrome's effective foreground state changes: wake the poll loop so it reports fg right away. */
+    /** Called when Chrome's effective foreground state changes. */
     public void wakeUp() {
         synchronized (sleepLock) {
             wakeRequested = true;
             sleepLock.notifyAll();
         }
-        /* Only a hanging /poll needs to be interrupted. Pairing, token rotation
-         * and result uploads may be in flight at the same time and must finish. */
-        http.abortPoll();
     }
 
     /** Manual pairing from the Chromix settings page. */
@@ -144,13 +141,14 @@ public final class BridgeService {
         if (normalized.isEmpty()) return new PairResult(false, "请输入 6 位配对码", 0);
         try {
             JSONObject body = new JSONObject().put("code", normalized).put("sid", config.sid());
+            addIdentity(body);
             BridgeHttp.Response response = http.post("/pair", body, null, null, 8000);
             if (response.status == 200 && response.json != null
                     && !response.json.optString("token", "").isEmpty()) {
-                config.setToken(response.json.optString("token", ""),
-                        response.json.optLong("exp", System.currentTimeMillis() + 24 * 60 * 60 * 1000L));
+                saveToken(response.json);
                 paired = Math.max(paired, 1);
-                updateStatus(BridgeStatus.State.CONNECTED, "配对完成");
+                startRpc();
+                updateStatus(BridgeStatus.State.CONNECTED, rpcDetail());
                 start();
                 return new PairResult(true, "", 200);
             }
@@ -160,7 +158,7 @@ public final class BridgeService {
         }
     }
 
-    /** Used by the "retry auto pair" row; only explicit when no token and no other paired client exists. */
+    /** Used by the "retry auto pair" row; only explicit when no token exists. */
     public synchronized PairResult retryAutoPair() {
         if (!config.token().isEmpty()) return new PairResult(false, "已有令牌", 0);
         try {
@@ -174,8 +172,8 @@ public final class BridgeService {
             }
             PairResult paired = autoPair();
             if (paired.ok) {
-                updateStatus(BridgeStatus.State.CONNECTED, "自动配对完成");
-                start();
+                startRpc();
+                updateStatus(BridgeStatus.State.CONNECTED, rpcDetail());
             }
             return paired;
         } catch (IOException failure) {
@@ -186,14 +184,18 @@ public final class BridgeService {
     private void runLoop() {
         Thread self = Thread.currentThread();
         long backoff = 1000L;
+        long nextHeartbeat = 0L;
         while (running.get() && self == worker) {
             if (!config.enabled()) {
+                rpc.close();
                 updateStatus(BridgeStatus.State.DISABLED, "");
                 break;
             }
             try {
                 String token = config.token();
                 if (token.isEmpty()) {
+                    rpc.close();
+                    nextHeartbeat = 0L;
                     BridgeHttp.Response health;
                     try {
                         health = http.get("/health", null, null, 3000);
@@ -211,78 +213,75 @@ public final class BridgeService {
                     }
                     updateHealth(health.json);
                     int pairedCount = health.json.optInt("paired", 0);
-                    if (pairedCount == 0) {
-                        updateStatus(BridgeStatus.State.AUTO_PAIRING, "桥接没有已配对实例");
-                        PairResult pairedNow = autoPair();
-                        if (pairedNow.ok) {
-                            backoff = 1000L;
-                            updateStatus(BridgeStatus.State.CONNECTED, "自动配对完成");
-                            continue;
-                        }
-                        updateStatus(BridgeStatus.State.WAITING_CODE,
-                                "自动配对未成功：" + pairedNow.error);
-                        backoff = sleep(backoff, 5000L);
-                        continue;
-                    }
                     updateStatus(BridgeStatus.State.WAITING_CODE,
-                            "桥接已有 " + pairedCount + " 个已配对实例，等待配对窗口或 6 位配对码");
-                    /* The bridge may still have tokens for other clients while
-                     * the user opens a one-shot auto-pair window for this Chrome.
-                     * Try the window, falling back to the manual code path. */
+                            pairedCount == 0
+                                    ? "等待 dsh-go 打开自动配对窗口或输入配对码"
+                                    : "桥接已有 " + pairedCount + " 个已配对实例，等待配对窗口或 6 位配对码");
                     PairResult pairedNow = autoPair();
                     if (pairedNow.ok) {
                         backoff = 1000L;
-                        updateStatus(BridgeStatus.State.CONNECTED, "自动配对完成");
+                        startRpc();
+                        updateStatus(BridgeStatus.State.CONNECTED, rpcDetail());
                         continue;
                     }
                     backoff = sleep(1000L, 1000L);
                     continue;
                 }
 
-                long expires = config.tokenExpiresAt();
-                if (expires > 0 && System.currentTimeMillis() > expires - 60 * 60 * 1000L) {
-                    PairResult rotated = rotate();
-                    if (!rotated.ok && rotated.status == 403) {
+                if (rpc.port() < 0) startRpc();
+                if (!config.tokenReported()) {
+                    /* Upgrade from A1: rotate once so the bridge token carries
+                     * Chromix's channel/version metadata for B1 discovery. */
+                    PairResult reported = rotate();
+                    if (reported.ok) {
+                        token = config.token();
+                    } else if (reported.status == 403) {
                         config.clearToken();
+                        rpc.close();
                         updateStatus(BridgeStatus.State.WAITING_CODE, "令牌失效，请重新配对");
                         continue;
                     }
-                    token = config.token();
                 }
-
-                BridgeHttp.Response poll;
-                try {
-                    poll = http.get(pollPath(), token, null, 35000);
-                } catch (IOException failure) {
-                    updateStatus(BridgeStatus.State.WAITING_BRIDGE, "与桥接的连接断开");
-                    backoff = sleep(backoff, 20000L);
-                    continue;
-                }
-                if (!running.get() || self != worker) break;
-                backoff = 1000L;
-                if (poll.status == 204) {
-                updateStatus(BridgeStatus.State.CONNECTED, "轮询中");
-                    continue;
-                }
-                if (poll.status == 403) {
+                long expires = config.tokenExpiresAt();
+                if (expires > 0 && System.currentTimeMillis() > expires - ROTATE_MARGIN_MS) {
                     PairResult rotated = rotate();
-                    if (rotated.ok) {
-                        updateStatus(BridgeStatus.State.CONNECTED, "令牌已刷新");
+                    if (!rotated.ok && rotated.status == 403) {
+                        config.clearToken();
+                        rpc.close();
+                        updateStatus(BridgeStatus.State.WAITING_CODE, "令牌失效，请重新配对");
                         continue;
                     }
-                    config.clearToken();
-                    updateStatus(BridgeStatus.State.WAITING_CODE, "令牌失效，请重新配对");
-                    continue;
                 }
-                if (poll.status != 200 || poll.json == null) {
-                    updateStatus(BridgeStatus.State.ERROR, "桥接返回 HTTP " + poll.status);
-                    sleep(1000L, 1000L);
-                    continue;
+                long now = System.currentTimeMillis();
+                if (now >= nextHeartbeat) {
+                    nextHeartbeat = now + HEARTBEAT_MS;
+                    /* /tokens is token-authenticated: a revoked token gets 403
+                     * and the local RPC server must shut down. Transport errors
+                     * are ignored so direct RPC keeps working without 8790. */
+                    try {
+                        BridgeHttp.Response tokens = http.get("/tokens", token, null, 5000);
+                        if (tokens.status == 403) {
+                            config.clearToken();
+                            rpc.close();
+                            updateStatus(BridgeStatus.State.WAITING_CODE, "令牌已被吊销，请重新配对");
+                            continue;
+                        }
+                    } catch (IOException ignored) {
+                        // The bridge may be closed; direct RPC does not need it.
+                    }
                 }
-                acceptCommand(poll.json);
+                if (rpc.port() > 0) {
+                    updateStatus(BridgeStatus.State.CONNECTED, rpcDetail());
+                } else {
+                    updateStatus(BridgeStatus.State.ERROR,
+                            "本地 RPC 端口 " + BridgeRpcServer.rpcPortForPackage(hostPackage) + " 无法监听");
+                }
+                backoff = 1000L;
+                long wait = Math.min(HEARTBEAT_MS, Math.max(1000L, expires - System.currentTimeMillis() - ROTATE_MARGIN_MS));
+                sleep(wait, wait);
             } catch (Throwable failure) {
-                if (!running.get()) break;
-                updateStatus(BridgeStatus.State.ERROR, "桥接循环异常：" + safeMessage(failure));
+                if (!config.enabled()) break;
+                updateStatus(BridgeStatus.State.ERROR, "桥接控制循环异常：" + safeMessage(failure));
                 backoff = sleep(backoff, 20000L);
             }
         }
@@ -291,83 +290,81 @@ public final class BridgeService {
         }
     }
 
-    private void acceptCommand(JSONObject command) throws Exception {
-        String id = command.optString("id", "");
-        if (id.isEmpty()) return;
-        String name = command.optString("cmd", "");
-        JSONObject args = command.optJSONObject("args");
-        if (args == null) args = new JSONObject();
+    private void startRpc() {
+        if (!config.enabled() || config.token().isEmpty()) return;
+        try {
+            int port = rpc.start();
+            BridgeDiag.info("rpc listening 127.0.0.1:" + port);
+        } catch (IOException failure) {
+            BridgeDiag.warn("rpc bind failed: " + safeMessage(failure));
+            updateStatus(BridgeStatus.State.ERROR,
+                    "本地 RPC 端口 " + BridgeRpcServer.rpcPortForPackage(hostPackage) + " 无法监听");
+        }
+    }
+
+    private String rpcDetail() {
+        int port = rpc.port();
+        return port > 0 ? "本地 RPC · 127.0.0.1:" + port : "本地 RPC 未启动";
+    }
+
+    /** Command envelope for BridgeRpcServer: executes, masks and classifies errors. */
+    private JSONObject executeRpc(String name, JSONObject args) {
         lastCommand = name;
         lastCommandAt = System.currentTimeMillis();
         publishStatus();
         long started = System.nanoTime();
-        JSONObject response = recent.get(id);
-        if (response == null) {
-            try {
-                JSONObject data = executor.execute(name, args);
-                if (args.optBoolean("raw", false)) {
-                    // The command itself decides whether to mask. The executor never masks;
-                    // BridgeService applies the default outbound mask unless raw is set.
-                    response = new JSONObject().put("id", id).put("ok", true).put("data", data);
-                } else {
-                    JSONObject masked = BridgeRedactor.redact(name, data);
-                    response = new JSONObject().put("id", id).put("ok", true).put("data", masked);
-                }
-            } catch (Throwable failure) {
-                String message = safeMessage(failure);
-                if (!args.optBoolean("raw", false)) {
-                    try {
-                        message = BridgeRedactor.redact("error",
-                                new JSONObject().put("error", message)).optString("error", message);
-                    } catch (Throwable ignored) {
-                        // Keep the original diagnostic if masking itself fails.
-                    }
-                }
-                if (message.length() > 4000) message = message.substring(0, 4000) + "…";
-                String code = errorCode(failure);
-                response = new JSONObject().put("id", id).put("ok", false).put("error", message);
-                if (code != null) response.put("code", code);
+        JSONObject response;
+        try {
+            JSONObject data = executor.execute(name, args);
+            if (args.optBoolean("raw", false)) {
+                response = new JSONObject().put("ok", true).put("data", data);
+            } else {
+                JSONObject masked = BridgeRedactor.redact(name, data);
+                response = new JSONObject().put("ok", true).put("data", masked);
             }
-            recent.put(id, compactResponse(response));
+        } catch (Throwable failure) {
+            String message = safeMessage(failure);
+            if (!args.optBoolean("raw", false)) {
+                try {
+                    message = BridgeRedactor.redact("error",
+                            new JSONObject().put("error", message)).optString("error", message);
+                } catch (Throwable ignored) {
+                    // Keep the original diagnostic if masking itself fails.
+                }
+            }
+            if (message.length() > 4000) message = message.substring(0, 4000) + "…";
+            String code = errorCode(failure);
+            response = new JSONObject();
+            try {
+                response.put("ok", false).put("error", message);
+                if (code != null) response.put("code", code);
+            } catch (Throwable ignored) {
+                // Never return a half-built envelope.
+            }
         }
-        postResult(response);
         BridgeDiag.info("cmd " + name + " ok=" + response.optBoolean("ok", false)
                 + " ms=" + (System.nanoTime() - started) / 1_000_000L);
-        updateStatus(BridgeStatus.State.CONNECTED, "轮询中");
+        return response;
     }
 
-    private JSONObject compactResponse(JSONObject response) throws Exception {
-        try {
-            if (response.toString().length() <= MAX_RECENT_CHARS) return response;
-            return new JSONObject().put("id", response.optString("id", ""))
-                    .put("ok", response.optBoolean("ok", false))
-                    .put("data", new JSONObject().put("note", "结果过大，重复命令未重放"));
-        } catch (Throwable failure) {
-            return new JSONObject().put("id", response.optString("id", ""))
-                    .put("ok", false).put("error", "结果缓存失败");
-        }
+    private void saveToken(JSONObject reply) throws Exception {
+        config.setToken(reply.optString("token", ""),
+                reply.optLong("exp", System.currentTimeMillis() + 24 * 60 * 60 * 1000L));
+        config.setTokenReported(true);
     }
 
-    private void postResult(JSONObject response) {
-        for (int attempt = 0; attempt < 2; attempt++) {
-            try {
-                BridgeHttp.Response reply = http.post("/result", response,
-                        config.token(), null, 8000);
-                if (reply.status >= 200 && reply.status < 300) return;
-            } catch (IOException ignored) {
-                // The bridge may have restarted; the next poll will recover.
-            }
-        }
+    private void addIdentity(JSONObject body) throws Exception {
+        body.put("name", "Chromix").put("ver", EXTENSION_VERSION).put("pkg", hostPackage);
     }
 
     private PairResult autoPair() {
         try {
             JSONObject body = new JSONObject().put("code", "").put("sid", config.sid()).put("auto", true);
+            addIdentity(body);
             BridgeHttp.Response response = http.post("/pair", body, null, ORIGIN, 8000);
             if (response.status == 200 && response.json != null
                     && !response.json.optString("token", "").isEmpty()) {
-                config.setToken(response.json.optString("token", ""),
-                        response.json.optLong("exp", System.currentTimeMillis() + 24 * 60 * 60 * 1000L));
+                saveToken(response.json);
                 paired = Math.max(paired, 1);
                 updateHealthFields(response.json);
                 return new PairResult(true, "", 200);
@@ -382,29 +379,18 @@ public final class BridgeService {
         String token = config.token();
         if (token.isEmpty()) return new PairResult(false, "没有令牌", 403);
         try {
-            BridgeHttp.Response response = http.post("/rotate", new JSONObject(), token, null, 8000);
+            JSONObject body = new JSONObject();
+            addIdentity(body);
+            BridgeHttp.Response response = http.post("/rotate", body, token, null, 8000);
             if (response.status == 200 && response.json != null
                     && !response.json.optString("token", "").isEmpty()) {
-                config.setToken(response.json.optString("token", ""),
-                        response.json.optLong("exp", System.currentTimeMillis() + 24 * 60 * 60 * 1000L));
+                saveToken(response.json);
                 paired = Math.max(paired, 1);
                 return new PairResult(true, "", 200);
             }
             return new PairResult(false, response.error(), response.status);
         } catch (Exception failure) {
             return new PairResult(false, "连接桥接失败", 0);
-        }
-    }
-
-    private String pollPath() {
-        String foreground = ChromeUiHooks.hasForegroundActivity() ? "1" : "0";
-        try {
-            String pkg = URLEncoder.encode(hostPackage, "UTF-8");
-            return "/poll?sid=" + URLEncoder.encode(config.sid(), "UTF-8")
-                    + "&v=" + EXTENSION_VERSION + "&n=Chromix&fg=" + foreground + "&pkg=" + pkg;
-        } catch (java.io.UnsupportedEncodingException impossible) {
-            return "/poll?sid=" + config.sid() + "&v=" + EXTENSION_VERSION + "&n=Chromix&fg=" + foreground
-                    + "&pkg=" + hostPackage;
         }
     }
 
@@ -424,19 +410,19 @@ public final class BridgeService {
     private void updateStatus(BridgeStatus.State nextState, String nextDetail) {
         state = nextState;
         detail = nextDetail == null ? "" : nextDetail;
-        BridgeDiag.info("state " + state.name() + (detail.isEmpty() ? "" : " " + detail));
         publishStatus();
     }
 
     private synchronized void publishStatus() {
         BridgeStatus previous = status;
         BridgeStatus next = new BridgeStatus(state, detail, !config.token().isEmpty(), paired,
-                bridgeOnline, extName, extVer, served, lastCommand, lastCommandAt,
+                bridgeOnline, "Chromix", EXTENSION_VERSION, served, lastCommand, lastCommandAt,
                 System.currentTimeMillis());
         status = next;
         if (previous != null && previous.state == next.state && previous.detail.equals(next.detail)) {
             return;
         }
+        BridgeDiag.info("state " + next.state.name() + (next.detail.isEmpty() ? "" : " " + next.detail));
         if (log != null) {
             try {
                 log.event(ModuleLog.Source.MODULE, "DSH 桥接", next.state.name(), next.detail);
@@ -455,7 +441,6 @@ public final class BridgeService {
                     sleepLock.wait(delay);
                 } catch (InterruptedException failure) {
                     Thread.currentThread().interrupt();
-                    running.set(false);
                 }
             }
             wakeRequested = false;

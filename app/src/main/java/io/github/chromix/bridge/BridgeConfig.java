@@ -13,6 +13,7 @@ final class BridgeConfig {
     private static final String PORT = "port";
     private static final String TOKEN = "token";
     private static final String TOKEN_EXPIRES = "token_expires";
+    private static final String TOKEN_REPORTED = "token_reported";
     private static final String SID = "sid";
     private static final String AGENT_TAB = "agent_tab";
     private static final String AGENT_TAB_SESSION = "agent_tab_session";
@@ -52,7 +53,15 @@ final class BridgeConfig {
     }
 
     void clearToken() {
-        prefs.edit().remove(TOKEN).remove(TOKEN_EXPIRES).apply();
+        prefs.edit().remove(TOKEN).remove(TOKEN_EXPIRES).remove(TOKEN_REPORTED).apply();
+    }
+
+    boolean tokenReported() {
+        return prefs.getBoolean(TOKEN_REPORTED, false);
+    }
+
+    void setTokenReported(boolean reported) {
+        prefs.edit().putBoolean(TOKEN_REPORTED, reported).apply();
     }
 
     String sid() {

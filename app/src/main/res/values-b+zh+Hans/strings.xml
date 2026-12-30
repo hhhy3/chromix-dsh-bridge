@@ -816,7 +816,7 @@
     <string name="dsh_bridge">DSH 浏览器桥接</string>
     <string name="dsh_bridge_summary">把 dsh-go 桥接到 Android Chrome</string>
     <string name="dsh_bridge_enable">启用桥接客户端</string>
-    <string name="dsh_bridge_enable_summary">Chrome 运行时轮询 127.0.0.1 上的 dsh-go 浏览器桥接</string>
+    <string name="dsh_bridge_enable_summary">Chrome 运行时在本机 127.0.0.1 提供 dsh-go 本地 RPC</string>
     <string name="dsh_bridge_status">桥接状态</string>
     <string name="dsh_bridge_pair">输入配对码</string>
     <string name="dsh_bridge_pair_summary">输入 dsh-go 面板显示的 6 位配对码</string>
@@ -837,7 +837,7 @@
     <string name="dsh_bridge_status_connected">已连接</string>
     <string name="dsh_bridge_status_error">桥接异常</string>
     <string name="dsh_bridge_last">上一条命令：%1$s</string>
-    <string name="dsh_bridge_hint">在 dsh-go 的“浏览器桥接”面板打开开关，然后在这里输入 6 位配对码。只有在桥接还没有任何已配对实例时才能自动配对。</string>
+    <string name="dsh_bridge_hint">在 dsh-go 的“浏览器桥接”面板打开开关，然后在这里输入 6 位配对码。Chromix 会直接在 127.0.0.1:8791 提供本地 RPC（Beta 8792、Dev 8793）；8790 桥接只用于配对和令牌续期。自动配对需要面板先打开配对窗口。</string>
     <string name="license_dsh_go_browse_use">Android Chrome 桥接复用并移植了 dsh-go-browse-use 浏览器扩展的页面级命令辅助函数与协议约定。</string>
     <string name="switch_search_engine">切换搜索引擎</string>
     <string name="omnibox_search_hint">在 %1$s 中搜索或输入网址</string>

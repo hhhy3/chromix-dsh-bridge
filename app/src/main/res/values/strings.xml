@@ -817,7 +817,7 @@
     <string name="dsh_bridge">DSH browser bridge</string>
     <string name="dsh_bridge_summary">Connect dsh-go to Android Chrome</string>
     <string name="dsh_bridge_enable">Enable bridge client</string>
-    <string name="dsh_bridge_enable_summary">Poll the dsh-go browser bridge on 127.0.0.1 while Chrome is running</string>
+    <string name="dsh_bridge_enable_summary">Serve the local dsh-go RPC on 127.0.0.1 while Chrome is running</string>
     <string name="dsh_bridge_status">Bridge status</string>
     <string name="dsh_bridge_pair">Pair with code</string>
     <string name="dsh_bridge_pair_summary">Enter the 6-digit code shown in dsh-go</string>
@@ -838,7 +838,7 @@
     <string name="dsh_bridge_status_connected">Connected</string>
     <string name="dsh_bridge_status_error">Bridge error</string>
     <string name="dsh_bridge_last">Last command: %1$s</string>
-    <string name="dsh_bridge_hint">Turn on the browser bridge in dsh-go, then enter its 6-digit code here. Auto pairing works only before any other instance is paired.</string>
+    <string name="dsh_bridge_hint">Turn on the browser bridge in dsh-go, then enter its 6-digit code here. Chromix serves local RPC directly on 127.0.0.1:8791 (Beta 8792, Dev 8793); the bridge is only needed for pairing and token renewal. Auto pairing requires a pairing window.</string>
     <string name="license_dsh_go_browse_use">The Android Chrome bridge ports the page-side command helpers and protocol conventions from the dsh-go-browse-use browser extension.</string>
     <string name="switch_search_engine">Switch search engine</string>
     <string name="omnibox_search_hint">Search %1$s or type URL</string>
