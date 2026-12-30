@@ -102,21 +102,37 @@ final class BridgeCommandExecutor {
     private JSONObject tabsList() throws Exception {
         long start = System.nanoTime();
         java.util.Map<Integer, io.github.chromix.core.CdpClient.Target> targets = BridgeTabs.targets();
+        long entered = System.nanoTime();
+        boolean canWait = Looper.myLooper() != Looper.getMainLooper();
+        long deadline = entered + 2_000_000_000L;
+        List<BridgeTabs.Tab> tabs;
+        while (true) {
+            tabs = onMain(() -> BridgeTabs.list(targets));
+            if (!tabs.isEmpty() || !canWait || System.nanoTime() >= deadline) break;
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new BridgeCommandException("等待标签页加载被中断");
+            }
+        }
+        if (tabs.isEmpty()) {
+            throw new BridgeCommandException("Chrome 标签页还没加载出来，请稍后再试", "NO_TABS");
+        }
+        final List<BridgeTabs.Tab> found = tabs;
+        long listed = System.nanoTime();
         return onMain(() -> {
-            long entered = System.nanoTime();
-            List<BridgeTabs.Tab> tabs = BridgeTabs.list(targets);
-            long listed = System.nanoTime();
             int agent = agentTabId.get();
             if (agent > 0) {
                 boolean present = false;
-                for (BridgeTabs.Tab tab : tabs) if (tab.id == agent) { present = true; break; }
+                for (BridgeTabs.Tab tab : found) if (tab.id == agent) { present = true; break; }
                 if (!present) {
                     clearAgent(agent);
                     BridgeDiag.warn("agent tab " + agent + " is gone");
                 }
             }
             JSONArray list = new JSONArray();
-            for (BridgeTabs.Tab tab : tabs) {
+            for (BridgeTabs.Tab tab : found) {
                 list.put(new JSONObject()
                         .put("id", tab.id)
                         .put("index", tab.modelIndex)
