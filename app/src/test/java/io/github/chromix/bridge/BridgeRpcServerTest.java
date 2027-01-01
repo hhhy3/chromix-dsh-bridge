@@ -31,7 +31,7 @@ public final class BridgeRpcServerTest {
     public void healthRequiresTokenAndReportsForeground() throws Exception {
         AtomicBoolean foreground = new AtomicBoolean(false);
         AtomicReference<String> token = new AtomicReference<>("tok-1");
-        BridgeRpcServer server = new BridgeRpcServer("com.android.chrome", "1.16.0",
+        BridgeRpcServer server = new BridgeRpcServer("com.android.chrome", "1.16.0", "0.4.126",
                 token::get, () -> 0L, foreground::get,
                 (cmd, args) -> ok("pong"));
         try {
@@ -41,6 +41,8 @@ public final class BridgeRpcServerTest {
             assertFalse(publicHealth.json.getBoolean("authorized"));
             assertEquals("Chromix", publicHealth.json.getString("name"));
             assertEquals("com.android.chrome", publicHealth.json.getString("pkg"));
+            assertEquals("0.4.126", publicHealth.json.getString("appVersion"));
+            assertEquals("1.16.0", publicHealth.json.getString("version"));
 
             Response authorized = request(port, "GET", "/health", "tok-1", null);
             assertEquals(200, authorized.status);
@@ -64,7 +66,7 @@ public final class BridgeRpcServerTest {
     public void rpcExecutesAuthorizesAndDeduplicates() throws Exception {
         AtomicReference<String> token = new AtomicReference<>("tok-2");
         AtomicLong clock = new AtomicLong(0);
-        BridgeRpcServer server = new BridgeRpcServer("com.chrome.beta", "1.16.0",
+        BridgeRpcServer server = new BridgeRpcServer("com.chrome.beta", "1.16.0", "0.4.126",
                 token::get, clock::get, () -> true,
                 (cmd, args) -> ok(cmd, args.optInt("n", 0)));
         try {
@@ -101,7 +103,7 @@ public final class BridgeRpcServerTest {
     @Test
     public void expiredTokenIsRejected() throws Exception {
         AtomicLong clock = new AtomicLong(1000L);
-        BridgeRpcServer server = new BridgeRpcServer("com.android.chrome", "1.16.0",
+        BridgeRpcServer server = new BridgeRpcServer("com.android.chrome", "1.16.0", "0.4.126",
                 () -> "tok-3", () -> 2000L, () -> false,
                 (cmd, args) -> ok(null));
         try {
@@ -121,7 +123,7 @@ public final class BridgeRpcServerTest {
         java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicInteger executed = new java.util.concurrent.atomic.AtomicInteger();
-        BridgeRpcServer server = new BridgeRpcServer("com.android.chrome", "1.16.0",
+        BridgeRpcServer server = new BridgeRpcServer("com.android.chrome", "1.16.0", "0.4.126",
                 () -> "tok-4", () -> 0L, () -> true,
                 (cmd, args) -> {
                     executed.incrementAndGet();
@@ -174,7 +176,7 @@ public final class BridgeRpcServerTest {
     public void commandTimeoutDoesNotLeaveQueuedWork() throws Exception {
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicInteger executed = new java.util.concurrent.atomic.AtomicInteger();
-        BridgeRpcServer server = new BridgeRpcServer("com.android.chrome", "1.16.0",
+        BridgeRpcServer server = new BridgeRpcServer("com.android.chrome", "1.16.0", "0.4.126",
                 () -> "tok-5", () -> 0L, () -> true,
                 (cmd, args) -> {
                     executed.incrementAndGet();

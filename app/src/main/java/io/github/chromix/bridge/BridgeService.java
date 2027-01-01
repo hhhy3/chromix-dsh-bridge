@@ -35,7 +35,10 @@ public final class BridgeService {
         }
     }
 
+    /** Bridge protocol capability version used for compatibility checks. */
     private static final String EXTENSION_VERSION = "1.16.0";
+    /** Real Chromix module version (from Gradle), shown in pairing metadata. */
+    private static final String MODULE_VERSION = io.github.chromix.BuildConfig.VERSION_NAME;
     private static final String ORIGIN = "chrome-extension://chromix.local";
     private static final long ROTATE_MARGIN_MS = 60 * 60 * 1000L;
     private static final long HEARTBEAT_MS = 60 * 1000L;
@@ -74,7 +77,7 @@ public final class BridgeService {
         this.executor = new BridgeCommandExecutor(this.config, context);
         this.http = new BridgeHttp(config.port());
         this.log = log;
-        this.rpc = new BridgeRpcServer(hostPackage, EXTENSION_VERSION, config::token,
+        this.rpc = new BridgeRpcServer(hostPackage, EXTENSION_VERSION, MODULE_VERSION, config::token,
                 config::tokenExpiresAt, ChromeUiHooks::hasForegroundActivity, this::executeRpc);
         this.state = config.enabled() ? BridgeStatus.State.WAITING_BRIDGE : BridgeStatus.State.DISABLED;
         publishStatus();
@@ -411,7 +414,8 @@ public final class BridgeService {
     }
 
     private void addIdentity(JSONObject body) throws Exception {
-        body.put("name", "Chromix").put("ver", EXTENSION_VERSION).put("pkg", hostPackage);
+        body.put("name", "Chromix").put("ver", EXTENSION_VERSION)
+                .put("appVer", MODULE_VERSION).put("pkg", hostPackage);
     }
 
     private PairResult autoPair() {

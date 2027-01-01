@@ -55,6 +55,7 @@ public final class BridgeRpcServer {
 
     private final String channel;
     private final String version;
+    private final String appVersion;
     private final Supplier<String> tokenSupplier;
     private final LongSupplier tokenExpiresAt;
     private final BooleanSupplier foreground;
@@ -80,10 +81,12 @@ public final class BridgeRpcServer {
     private volatile long lastCommandAt;
     private volatile String lastCommand = "";
 
-    public BridgeRpcServer(String channel, String version, Supplier<String> tokenSupplier,
+    public BridgeRpcServer(String channel, String version, String appVersion,
+                           Supplier<String> tokenSupplier,
                            LongSupplier tokenExpiresAt, BooleanSupplier foreground, Handler handler) {
         this.channel = channel == null ? "" : channel;
         this.version = version == null ? "" : version;
+        this.appVersion = appVersion == null ? "" : appVersion;
         this.tokenSupplier = tokenSupplier;
         this.tokenExpiresAt = tokenExpiresAt;
         this.foreground = foreground;
@@ -413,7 +416,7 @@ public final class BridgeRpcServer {
         JSONObject out = new JSONObject();
         try {
             out.put("ok", true).put("name", "Chromix").put("channel", channel).put("pkg", channel)
-                    .put("version", version).put("protocol", 1)
+                    .put("version", version).put("protocol", 1).put("appVersion", appVersion)
                     .put("foreground", foreground.getAsBoolean())
                     .put("served", served.get())
                     .put("busy", current != null || !queue.isEmpty())
@@ -436,6 +439,7 @@ public final class BridgeRpcServer {
         try {
             out.put("ok", true).put("name", "Chromix").put("pkg", channel)
                     .put("channel", channel).put("version", version).put("protocol", 1)
+                    .put("appVersion", appVersion)
                     .put("foreground", foreground.getAsBoolean())
                     .put("served", served.get())
                     .put("busy", current != null || !queue.isEmpty())
