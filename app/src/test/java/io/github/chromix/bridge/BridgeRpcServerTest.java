@@ -23,8 +23,8 @@ public final class BridgeRpcServerTest {
     @Test
     public void channelPortsAreSeparated() {
         assertEquals(8791, BridgeRpcServer.rpcPortForPackage("com.android.chrome"));
-        assertEquals(8792, BridgeRpcServer.rpcPortForPackage("com.chrome.beta"));
-        assertEquals(8793, BridgeRpcServer.rpcPortForPackage("com.chrome.dev"));
+        assertEquals(8794, BridgeRpcServer.rpcPortForPackage("com.chrome.beta"));
+        assertEquals(8795, BridgeRpcServer.rpcPortForPackage("com.chrome.dev"));
     }
 
     @Test

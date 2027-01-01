@@ -36,7 +36,7 @@ import java.util.function.Supplier;
  * Token-protected loopback HTTP/JSON RPC server hosted inside Chrome.
  *
  * This is the B1 transport: dsh-go-browse-use posts commands straight to
- * {@code 127.0.0.1:8791/8792/8793} instead of long-polling the extension
+ * {@code 127.0.0.1:8791/8794/8795} instead of long-polling the extension
  * protocol. Commands run one at a time on a dedicated worker; callers can
  * cancel queued work and repeated ids are answered from a small cache.
  */
@@ -146,8 +146,10 @@ public final class BridgeRpcServer {
     }
 
     public static int rpcPortForPackage(String packageName) {
-        if ("com.chrome.beta".equals(packageName)) return 8792;
-        if ("com.chrome.dev".equals(packageName)) return 8793;
+        /* 8792 belongs to dsh-go-workbuddy on this phone, so leave 8792/8793
+         * alone and use the next free pair for Beta/Dev. */
+        if ("com.chrome.beta".equals(packageName)) return 8794;
+        if ("com.chrome.dev".equals(packageName)) return 8795;
         return 8791;
     }
 

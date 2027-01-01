@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * dsh-go browser bridge for Android Chrome.
  *
  * B1: Chrome hosts a token-protected loopback RPC server (8791 stable,
- * 8792 Beta, 8793 Dev) and dsh-go-browse-use calls it directly. The pairing
+ * 8794 Beta, 8795 Dev) and dsh-go-browse-use calls it directly. The pairing
  * token is the existing bridge token: this service still talks to the
  * dsh-go bridge on 8790 to pair, rotate the token and verify revocation,
  * but no /poll command loop runs.
@@ -246,7 +246,13 @@ public final class BridgeService {
                 long expires = config.tokenExpiresAt();
                 if (expires > 0 && System.currentTimeMillis() > expires - ROTATE_MARGIN_MS) {
                     PairResult rotated = rotate();
-                    if (!rotated.ok && rotated.status == 403) {
+                    if (rotated.ok) {
+                        /* The bridge revoked the old token. Using the old
+                         * value for the next heartbeat would return 403 and
+                         * clear this fresh token, losing the pairing. */
+                        token = config.token();
+                        expires = config.tokenExpiresAt();
+                    } else if (rotated.status == 403) {
                         config.clearToken();
                         rpc.close();
                         updateStatus(BridgeStatus.State.WAITING_CODE, "令牌失效，请重新配对");
@@ -262,10 +268,30 @@ public final class BridgeService {
                     try {
                         BridgeHttp.Response tokens = http.get("/tokens", token, null, 5000);
                         if (tokens.status == 403) {
-                            config.clearToken();
-                            rpc.close();
-                            updateStatus(BridgeStatus.State.WAITING_CODE, "令牌已被吊销，请重新配对");
-                            continue;
+                            /* An expired bridge token can still be rotated to a
+                             * fresh one; only a revoked/unknown token forces a
+                             * new pairing. */
+                            if ("token-expired".equals(tokens.error())) {
+                                PairResult renewed = rotate();
+                                if (renewed.ok) {
+                                    token = config.token();
+                                    expires = config.tokenExpiresAt();
+                                    nextHeartbeat = 0L;
+                                } else if (renewed.status != 403) {
+                                    // Transient bridge failure: keep the token
+                                    // and retry renewal on the next loop.
+                                } else {
+                                    config.clearToken();
+                                    rpc.close();
+                                    updateStatus(BridgeStatus.State.WAITING_CODE, "令牌已过期，请重新配对");
+                                    continue;
+                                }
+                            } else {
+                                config.clearToken();
+                                rpc.close();
+                                updateStatus(BridgeStatus.State.WAITING_CODE, "令牌已被吊销，请重新配对");
+                                continue;
+                            }
                         }
                         if (tokens.status == 200 && tokens.json != null
                                 && tokenNeedsIdentity(tokens.json)) {
@@ -276,6 +302,7 @@ public final class BridgeService {
                             PairResult reported = rotate();
                             if (reported.ok) {
                                 token = config.token();
+                                expires = config.tokenExpiresAt();
                             } else if (reported.status == 403) {
                                 config.clearToken();
                                 rpc.close();

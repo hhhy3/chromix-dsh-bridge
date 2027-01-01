@@ -38,8 +38,8 @@
 Chromix 在 Android Chrome 进程内提供供 [dsh-go-browse-use](https://github.com/YOUNG-FELIX/dsh-go-browse-use) 1.16+ 直接调用的本地 RPC 服务（B1），不需要 Chrome 支持真实扩展：
 
 1. 在 dsh-go 中安装并打开 **dsh-go-browse-use**，在「浏览器桥接」面板点击「打开桥接」；配对和令牌续期仍通过 `127.0.0.1:8790`。
-2. Chromix 会自动配对（桥接面板打开自动配对窗口时），或在 Chrome 的 **设置 → chromix → 模块设置 → DSH 浏览器桥接** 输入 dsh-go 面板显示的 6 位配对码。配对后 Chromix 在 `127.0.0.1:8791`（正式版）/ `8792`（Beta）/ `8793`（Dev）监听本地 RPC，所有请求都要带同一枚配对令牌。
-3. 之后直接让 dsh-go 调用原有的 `browser` 工具即可：`tabs`、`text`、`snapshot`、`click`、`fill`、`eval`、`goto`、`shot`、`cookies`、`fetch` 等页面与标签操作都可用。命令由 Chromix 执行，插件不再通过长轮询取命令。
+2. Chromix 会自动配对（桥接面板打开自动配对窗口时），或在 Chrome 的 **设置 → chromix → 模块设置 → DSH 浏览器桥接** 输入 dsh-go 面板显示的 6 位配对码。配对后 Chromix 在 `127.0.0.1:8791`（正式版）/ `8794`（Beta）/ `8795`（Dev）监听本地 RPC，所有请求都要带同一枚配对令牌。
+3. 之后直接让 dsh-go 调用原有的 `browser` 工具即可：`tabs`、`text`、`snapshot`、`click`、`fill`、`eval`、`goto`、`shot`、`cookies`、`fetch` 等页面与标签操作都可用。命令由 Chromix 执行，插件不再通过长轮询取命令。令牌到期前 Chromix 会自动轮换；万一错过，打开 Chrome 也会自动续期，超过 7 天宽限才需重新配对。
 
 `history.search`、`bookmarks.search` 已支持只读查询：前者读取 Chrome 本地历史记录数据库，后者读取新版 Chrome 的 `AccountBookmarks`（旧版回退 `Bookmarks`）。`tab.group` 仍不可用，因为 Android Chrome 没有标签组 API；`cookie` 仍只回传元数据，截图会保存为文件路径，页面结果沿用 dsh-go-browse-use 的脱敏规则。桥接令牌只保存在 Chrome 的私有设置中，通信只走本机回环地址。
 
